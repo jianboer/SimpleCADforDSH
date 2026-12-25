@@ -6,6 +6,8 @@
 
 在 dsh 对话中描述零件或上传参考图，Agent 会调用建模工具生成/检索可编辑的参数化模型。插件支持几何与尺寸检查、面板内改尺寸与基础建模操作，以及 STEP、STL、GLB 导出。
 
+![SimpleCADforDSH](assets/preview.png)
+
 ## 动态
 
 - 2026-12：按项目计划报告整理功能状态与 TODO，新增中文 README。

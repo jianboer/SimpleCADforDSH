@@ -6,6 +6,8 @@ An intelligent parametric CAD generation and retrieval plugin for [DeepSeek Harn
 
 Describe a part or attach a reference image in dsh chat, and an agent calls the CAD tools to build an editable parametric model. The plugin also supports retrieval and reuse of existing models, geometry and dimension checks, in-pane dimension editing with basic CAD operations, and STEP/STL/GLB export.
 
+![SimpleCADforDSH](assets/preview.png)
+
 ## News
 
 - 2026-12: Updated feature status and TODO from the project plan report; added the Chinese README.
