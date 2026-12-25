@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="color-scheme" content="light dark">
+  <script>
+    // Apply the host theme before the stylesheet or Three.js can delay first paint.
+    const viewOptions = new URLSearchParams(location.search)
+    const theme = viewOptions.get('theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
+    document.documentElement.dataset.theme = theme === 'dark' ? 'dark' : 'light'
+  </script>
+  <style>
+    html[data-theme="dark"] { color-scheme: dark; background: #191919 }
+    html[data-theme="light"] { color-scheme: light; background: #f5f5f5 }
+  </style>
+  <title>SimpleCAD</title>
+  <link rel="stylesheet" href="/simplecadfordsh/assets/workbench.css">
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "/simplecadfordsh/assets/three.module.js",
+      "three/addons/": "/simplecadfordsh/assets/"
+    }
+  }
+  </script>
+</head>
+<body>
+  <script>
+    for (const mode of ['embed', 'panel', 'bare']) {
+      if (viewOptions.get(mode) === '1') document.body.classList.add(mode)
+    }
+  </script>
+  <div class="workbench">
+    <header class="topbar">
+      <div class="brand">SimpleCAD</div>
+      <nav class="crumb" aria-label="路径">
+        <span>models</span><span>/</span><strong id="crumb-name">—</strong>
+      </nav>
+      <select id="parts" aria-label="零件"></select>
+      <div class="dims-badge" id="dims">—</div>
+      <div class="spacer"></div>
+    </header>
+    <div class="main">
+      <aside class="parts-panel" id="parts-panel">
+        <div class="panel-head">零件目录</div>
+        <div class="tree-root" id="file-tree"></div>
+      </aside>
+      <section class="viewport-area">
+        <div id="view">
+          <div class="overlay" id="status" role="status">加载中…</div>
+          <div id="drawing-label"></div>
+          <div class="viewport-hint" id="hint">拖动旋转　滚轮缩放</div>
+          <div class="display-tools" aria-label="显示选项" role="group">
+            <button id="toggle-edges" type="button">轮廓线</button>
+            <button id="toggle-grid" type="button">网格</button>
+          </div>
+          <div class="floating-edit" id="floating-edit" hidden></div>
+        </div>
+      </section>
+      <div class="sheet-resize-grip" id="sheet-grip" title="拖动调整面板宽度" role="separator" aria-orientation="vertical"></div>
+      <aside class="sheet-panel" id="sheet">
+        <div class="inspector-tabs" role="group" aria-label="属性面板">
+          <button data-panel="design" aria-pressed="true">设计</button>
+          <button data-panel="verify" aria-pressed="false">检查</button>
+          <button data-panel="structure" aria-pressed="false">结构</button>
+        </div>
+        <section id="panel-design">
+        <details class="section" open>
+          <summary>尺寸 <small>mm</small></summary>
+          <div class="section-body" id="param-list"></div>
+          <div class="section-body">
+            <div id="inspector-empty" hidden></div>
+            <div id="inspector-edit" hidden>
+              <div class="batch-fields" id="batch-fields"></div>
+              <form id="form" class="row">
+                <button type="submit" class="primary" id="apply">应用</button>
+                <button type="button" class="ghost" id="clear">取消</button>
+              </form>
+            </div>
+          </div>
+        </details>
+        <details class="section" open>
+          <summary>面属性</summary>
+          <div class="section-body" id="face-info"><div class="info-empty">未选择</div></div>
+        </details>
+        </section>
+        <section id="panel-verify" hidden>
+        <details class="section" open>
+          <summary>质量检查 <span class="sec-badge" id="issues-badge"></span></summary>
+          <div class="section-body" id="issues"><div class="info-empty">—</div></div>
+        </details>
+        <details class="section" open>
+          <summary>设计建议</summary>
+          <div class="section-body" id="advice"><div class="info-empty">生成零件后可查看建议。</div></div>
+        </details>
+        </section>
+        <section id="panel-structure" hidden>
+        <details class="section" open>
+          <summary>模型结构</summary>
+          <div class="section-body" id="tree"><div class="info-empty">—</div></div>
+        </details>
+        <details class="section" open>
+          <summary>文件与属性</summary>
+          <div class="section-body" id="metadata"><div class="info-empty">—</div></div>
+          <div class="section-body artifact-list" id="artifacts"></div>
+        </details>
+        </section>
+      </aside>
+    </div>
+    <footer class="statusbar" id="statusbar" role="status">就绪</footer>
+  </div>
+  <script type="module" src="/simplecadfordsh/assets/workbench.js"></script>
+</body>
+</html>

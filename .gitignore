@@ -18,9 +18,12 @@ __pycache__/
 *.log
 
 # runtime model outputs (keep the folder, ignore contents)
-models/*
-!models/.gitkeep
+/SimpleCADforDSH/models/*
+!/SimpleCADforDSH/models/.gitkeep
+/SimpleCADforDSH/host/client.js
 
 # os / editor
 .DS_Store
 Thumbs.db
+/node_modules/
+/.dsh-runtime/

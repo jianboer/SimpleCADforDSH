@@ -19,7 +19,7 @@ from ir import brief_view, build_ir
 from params import extract_params, load_ir, update_ir, update_source, validate_parameterized_source
 from vision import best_iou, cad_silhouettes, cad_view_image, foreground_mask, grade, reference_grid
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[1]
 MODELS = ROOT / "models"
 PREVIEW_URL = "http://127.0.0.1:3246"
 
@@ -601,8 +601,7 @@ def cmd_import_step(stem: str, step_path: Path) -> dict:
     glb_out = MODELS / f"{stem}.glb"
     glb_err = None
     try:
-        _export_glb(shape, glb_out)
-        _write_topology_sidecar(shape, stem)
+        _step_preview(shape, stem, glb_out)
     except Exception as exc:
         glb_err = str(exc)
     result = {
@@ -664,7 +663,20 @@ def _export_glb(shape, path: Path, tol: float = 0.001, ang: float = 0.1) -> bool
         return bool(export_gltf(shape, str(path), binary=True))
 
 
-def _write_topology_sidecar(shape, stem: str) -> None:
+def _step_preview(shape, stem, glb):
+    from step_mesh import write_step_mesh
+    from uuid import uuid4
+
+    tmp = glb.with_name(f".{uuid4().hex}.tmp")
+    try:
+        counts = write_step_mesh(shape, tmp)
+        _write_topology_sidecar(shape, stem, counts)
+        tmp.replace(glb)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def _write_topology_sidecar(shape, stem: str, counts=None) -> None:
     """Persist per-B-rep-face topology metadata next to the GLB. The face id
     matches the per-face mesh order in the GLB, so the viewer shows each face's
     type / real area / normal / centroid."""
@@ -697,8 +709,7 @@ def _write_topology_sidecar(shape, stem: str) -> None:
         # Number of tessellated triangles for THIS face => the [start,count) range of
         # its triangles in the per-face GLB (faces are emitted in shape.faces() order).
         try:
-            _, ft = face.tessellate(0.001, 0.1)
-            count = len(ft) if ft else 0
+            count = counts[i] if counts is not None else len(face.tessellate(0.001, 0.1)[1])
         except Exception:
             count = 0
         ranges.append({"id": i, "start": cursor, "count": count})
@@ -952,8 +963,7 @@ def cmd_preview(stem_or_path: str, ensure_glb: bool = True) -> dict:
         if script.is_file():
             cmd_export(script, ["glb"])
         elif step.is_file():
-            if not _export_glb(import_step(str(step)), glb):
-                raise RuntimeError(f"export_glb failed for {stem}")
+            _step_preview(import_step(str(step)), stem, glb)
     files = {
         "script": script if script.is_file() else None,
         "step": MODELS / f"{stem}.step",
