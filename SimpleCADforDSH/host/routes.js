@@ -1,9 +1,13 @@
+import { deleteModel } from './delete-model.js'
 /**
  * Same-origin CAD assets on the dsh webServer. Official plugin API, not a UI slot.
  */
 import { spawn } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { createReadStream, existsSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { basename, extname, join, normalize, sep } from 'node:path'
+
+
 
 const MIME = {
   '.js': 'text/javascript; charset=utf-8',
@@ -41,8 +45,9 @@ function safeJoin(root, rel) {
 // relative paths anchor to the workspace root.
 function resolveBrowsePath(root, raw) {
   if (!raw) return normalize(root)
-  const isAbs = raw.startsWith('/') || /^[A-Za-z]:[\\/]/.test(raw) || raw.startsWith('\\\\')
-  return isAbs ? normalize(raw) : normalize(join(root, raw))
+  const file = safeJoin(root, raw.startsWith(root + sep) ? raw.slice(root.length + 1) : raw)
+  if (!file) throw Error('File must be inside the CAD workspace')
+  return file
 }
 
 function sendFile(res, filePath, type, downloadName) {
@@ -59,6 +64,7 @@ function sendFile(res, filePath, type, downloadName) {
     headers['content-disposition'] = `attachment; filename="${encoded}"; filename*=UTF-8''${encoded}`
   }
   res.writeHead(200, headers)
+  if (res.req?.method === 'HEAD') return res.end()
   createReadStream(filePath).pipe(res)
 }
 
@@ -106,13 +112,14 @@ function runCadCli(pythonBin, cli, root, args, stdinText) {
 
 function stemFromFile(fileName) {
   if (fileName.endsWith('.step.py')) return fileName.slice(0, -'.step.py'.length)
+  if (!/\.(?:ir\.json|brief\.json|glb|step|stp|stl)$/i.test(fileName)) return ''
   return fileName.replace(/\.(ir|brief)\.json$/i, '').replace(/\.(glb|step|stp|stl)$/i, '')
 }
 
 function scanModelFiles(modelsDir, relDir, byName) {
   if (!existsSync(modelsDir)) return
   for (const entry of readdirSync(modelsDir, { withFileTypes: true })) {
-    if (entry.name.startsWith('.')) continue
+    if (entry.name.startsWith('.') || entry.name.startsWith('__import_')) continue
     const relPath = relDir ? `${relDir}/${entry.name}` : entry.name
     if (entry.isDirectory()) {
       if (entry.name === '__pycache__' || entry.name === '_pycache_' || entry.name.startsWith('__')) continue
@@ -181,7 +188,7 @@ function listParts(modelsDir) {
 // projects, dependency/vendor trees, and build caches. A part under one of
 // these is not a user CAD model.
 const WORKSPACE_SKIP_DIRS = new Set([
-  'node_modules', '.git', '.cursor', '.dsh', '.dsh-modules',
+  'node_modules', '.git', '.cursor', '.dsh',
   '__pycache__', '_pycache_', '__cadgen__', '_cadgen_', 'vendor', 'benchmark',
   'scripts', 'website', 'deepseek-harness', 'text-to-cad', 'Multi-Agent-CAD', 'cad-viewer',
 ])
@@ -244,6 +251,26 @@ export async function handleRequest(paths, req, res) {
   const { modelsDir, previewDir, pythonBin, cli, projectRoot, workerJob } = paths
   const url = new URL(req.url || '/', 'http://127.0.0.1')
   const path = url.pathname
+  if (path === '/simplecadfordsh/design' && req.method === 'POST') {
+    if (req.headers['content-type'] !== 'application/json' || req.headers['sec-fetch-site'] === 'cross-site')
+      return send(res,403,'application/json','{"ok":false}')
+    try {
+      const result = await paths.design.execute(JSON.parse((await readBody(req)).toString('utf8')))
+      return send(res,result.ok ? 200 : 400,'application/json',JSON.stringify(result))
+    } catch (error) {
+      return send(res,400,'application/json',JSON.stringify({ok:false,error:error.message}))
+    }
+  }
+  if (path === '/simplecadfordsh/activity') {
+    return send(res, 200, 'application/json; charset=utf-8', JSON.stringify(paths.activity.events))
+  }
+  const prefix = '/simplecadfordsh/assets/'
+  if (path.startsWith(prefix)) {
+    const assets = JSON.parse(readFileSync(join(previewDir, 'assets.json'), 'utf8'))
+    const key = path.slice(prefix.length)
+    if (!Object.hasOwn(assets, key)) return send(res, 404, 'text/plain', 'not found')
+    return sendFile(res, join(previewDir, assets[key]), MIME[extname(key)])
+  }
   if (path === '/simplecadfordsh' || path === '/simplecadfordsh/' || path === '/simplecadfordsh/view') {
     sendFile(res, join(previewDir, 'index.html'), 'text/html; charset=utf-8')
     return
@@ -314,6 +341,10 @@ export async function handleRequest(paths, req, res) {
     }
     return
   }
+  if (['/simplecadfordsh/import', '/simplecadfordsh/ref'].includes(path) &&
+      /[\\/:]|^\.{1,2}$/.test(url.searchParams.get('name') || '')) {
+    return send(res, 400, 'application/json', JSON.stringify({ok:false,error:'Invalid part name'}))
+  }
   if (path === '/simplecadfordsh/import' && req.method === 'POST') {
     const name = (url.searchParams.get('name') || '').trim()
     const kind = (url.searchParams.get('kind') || '').toLowerCase()
@@ -333,11 +364,16 @@ export async function handleRequest(paths, req, res) {
         send(res, 200, 'application/json; charset=utf-8', `${JSON.stringify({ ok: true, name, imported: true })}\n`)
         return
       }
-      const tmp = join(modelsDir, `__import_${name}.step`)
-      writeFileSync(tmp, body, 'utf8')
-      const result = workerJob
-        ? await workerJob({ cmd: 'import', name, step: tmp })
-        : await runCadCli(pythonBin, cli, projectRoot, ['import', '--name', name, tmp])
+      const tmp = join(modelsDir, `.${randomUUID()}.step`)
+      let result
+      try {
+        writeFileSync(tmp, body)
+        result = workerJob
+          ? await workerJob({ cmd: 'import', name, step: tmp })
+          : await runCadCli(pythonBin, cli, projectRoot, ['import', '--name', name, tmp])
+      } finally {
+        if (existsSync(tmp)) unlinkSync(tmp)
+      }
       send(res, result.ok === false ? 400 : 200, 'application/json; charset=utf-8', `${JSON.stringify(result)}\n`)
     } catch (error) {
       send(res, 500, 'application/json; charset=utf-8', `${JSON.stringify({ ok: false, error: String(error.message || error) })}\n`)
@@ -373,6 +409,16 @@ export async function handleRequest(paths, req, res) {
     }
     sendFile(res, file, undefined, basename(file))
     return
+  }
+  if (path === '/simplecadfordsh/delete-model' && req.method === 'POST') {
+    if (req.headers['content-type'] !== 'application/json' || req.headers['sec-fetch-site'] === 'cross-site')
+      return send(res, 403, 'application/json', '{"ok":false}')
+    try {
+      const result = deleteModel(modelsDir, url.searchParams.get('name'))
+      return send(res, 200, 'application/json', JSON.stringify(result))
+    } catch (error) {
+      return send(res, 400, 'application/json', JSON.stringify({ok:false,error:error.message}))
+    }
   }
   if (path === '/simplecadfordsh/delete' && req.method === 'POST') {
     const rel = url.searchParams.get('path') || ''

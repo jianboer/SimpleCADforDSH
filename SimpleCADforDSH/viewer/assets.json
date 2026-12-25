@@ -1,0 +1,13 @@
+{
+  "workbench.js": "workbench.js",
+  "workbench.css": "workbench.css",
+  "catalog.js": "catalog.js",
+  "three.module.js": "../../node_modules/three/build/three.module.js",
+  "controls/OrbitControls.js": "../../node_modules/three/examples/jsm/controls/OrbitControls.js",
+  "loaders/GLTFLoader.js": "../../node_modules/three/examples/jsm/loaders/GLTFLoader.js",
+  "utils/BufferGeometryUtils.js": "../../node_modules/three/examples/jsm/utils/BufferGeometryUtils.js",
+  "appearance.js": "appearance.js",
+  "geometry.js": "geometry.js",
+  "world-axes.js": "world-axes.js",
+  "navigation.js": "navigation.js"
+}

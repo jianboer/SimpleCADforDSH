@@ -11,7 +11,7 @@ Host is DeepSeek Harness. CAD runtime is SimpleCADforDSH-owned (`SimpleCADforDSH
 
 **Use**
 
-- `simplecadfordsh_brief` — write engineering IR to `models/<name>.ir.json` (plus a short `.brief.json`). Optional: `task_type`, `origin`, `validation_targets`.
+- `simplecadfordsh_brief` — write engineering IR to `SimpleCADforDSH/models/<name>.ir.json` (plus a short `.brief.json`). Optional: `task_type`, `origin`, `validation_targets`.
 - `simplecadfordsh_gen` — write `gen_step()`, export STEP+GLB, return `facts` + `qa`. The in-page CAD pane opens on the right.
 - `simplecadfordsh_params` — read editable fields (`length`, `width`, `height`, `hole_d`) without opening the viewer.
 - `simplecadfordsh_apply` — change params programmatically; regenerates STEP+GLB like clicking a face in the pane.
@@ -20,20 +20,24 @@ Host is DeepSeek Harness. CAD runtime is SimpleCADforDSH-owned (`SimpleCADforDSH
 - `simplecadfordsh_measure` — check named X/Y/Z overall sizes (use `validation_targets` from brief when present)
 - `simplecadfordsh_inspect` — re-measure geometry + return fresh `facts` and `qa` (skip right after `simplecadfordsh_gen`)
 - `simplecadfordsh_qa` — pass/fail checks only; skip right after `simplecadfordsh_gen`
-- `simplecadfordsh_snapshot` — render PNG orthographic (iso/front/right/top) views to `models/<name>.view_*.png`
-- `simplecadfordsh_similarity` — CAD-vs-reference-image silhouette IoU; pass `ref_image` (or auto-use `models/<name>.ref.png`); writes `models/<name>.similarity.json`
-- `simplecadfordsh_advice` — rule-based AI suggestions from QA + similarity + IR; writes `models/<name>.advice.json`
+- `simplecadfordsh_snapshot` — render PNG orthographic (iso/front/right/top) views to `SimpleCADforDSH/models/<name>.view_*.png`
+- `simplecadfordsh_similarity` — CAD-vs-reference-image silhouette IoU; pass `ref_image` (or auto-use `SimpleCADforDSH/models/<name>.ref.png`); writes `SimpleCADforDSH/models/<name>.similarity.json`
+- `simplecadfordsh_advice` — rule-based AI suggestions from QA + similarity + IR; writes `SimpleCADforDSH/models/<name>.advice.json`
 
-**Do not call** (schema reserved, not implemented): `simplecadfordsh_part`, `simplecadfordsh_assemble`, `simplecadfordsh_dfam`
+**Unavailable tools**: `simplecadfordsh_part`, `simplecadfordsh_assemble`, `simplecadfordsh_dfam`
 
 ## Similarity & reference image
 
 When the user supplies a part image (photo / single view) alongside the text prompt, compare the generated CAD against it:
 
-1. Persist the reference as `models/<name>.ref.png` (the agent stores the uploaded image there, or the `/simplecadfordsh/ref` route/`?path=` accepts a workspace file). Then either pass `ref_image` to `simplecadfordsh_similarity` / `simplecadfordsh_gen`, or let it auto-find `models/<name>.ref.png`.
+1. Persist the reference as `SimpleCADforDSH/models/<name>.ref.png` (the agent stores the uploaded image there, or the `/simplecadfordsh/ref` route/`?path=` accepts a workspace file). Then either pass `ref_image` to `simplecadfordsh_similarity` / `simplecadfordsh_gen`, or let it auto-find `SimpleCADforDSH/models/<name>.ref.png`.
 2. `simplecadfordsh_similarity` renders the part to front/right/top silhouette masks (aspect-preserving), thresholds the reference into its foreground blob, and reports the best IoU + grade + best view.
 3. It is ADVISORY: low similarity never fails `qa.pass`; read it as guidance. A multi-view engineering drawing is auto-detected as "fragmented" and reported at lower confidence — prefer a clean single view or photo.
-4. `simplecadfordsh_advice` combines QA + similarity + the brief's text intent/features into deterministic suggestions; the pane shows them under "AI 建议".
+4. `simplecadfordsh_advice` combines QA + similarity + the brief's text intent/features into deterministic suggestions; the pane shows them under "设计建议".
+
+## Direct design commands
+
+For a new rectangular plate, disk or washer use simplecadfordsh_design with a unique name, profile (rectangle or circle), length (diameter for circles), width for rectangles, height and optional hole diameter in mm. Review returned QA. For existing parts use simplecadfordsh_params and simplecadfordsh_apply. For complex geometry follow the workflow below.
 
 ## Workflow
 
@@ -44,7 +48,7 @@ When the user supplies a part image (photo / single view) alongside the text pro
 5. If `qa.pass` is false, change the smallest source section and call `simplecadfordsh_gen` again.
 6. After `simplecadfordsh_gen`, the same dsh window opens the SimpleCADforDSH pane on the right (workbench: view presets, param sidebar, face inspector). Tell the user they can click a face or use param rows to edit size. Do not send them to another port.
 7. For small param tweaks without rewriting source yourself, prefer `simplecadfordsh_apply` or let the user edit in the pane.
-8. Reply with `models/<name>.step`, `facts.size_mm`, and whether QA passed.
+8. Reply with `SimpleCADforDSH/models/<name>.step`, `facts.size_mm`, and whether QA passed.
 
 This is parametric CAD-as-Code (build123d → STEP), not a mesh generator. The IR is a v0.1 constraint card: envelope, labeled features, single_body/watertight. It is not a feature-history kernel.
 

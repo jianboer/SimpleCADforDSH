@@ -1,0 +1,18 @@
+{
+  "name": "simplecadfordsh",
+  "private": true,
+  "scripts": {
+    "start": "node SimpleCADforDSH/start.mjs",
+    "build": "node SimpleCADforDSH/build.mjs",
+    "test": "tsc -p SimpleCADforDSH && node --test --test-isolation=none SimpleCADforDSH/tests/*.test.mjs"
+  },
+  "dependencies": {
+    "three": "0.170.0"
+  },
+  "type": "module",
+  "devDependencies": {
+    "@types/react": "19.2.2",
+    "esbuild": "0.25.12",
+    "typescript": "5.9.3"
+  }
+}

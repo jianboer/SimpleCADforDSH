@@ -1,7 +1,15 @@
 # SimpleCADforDSH
 
-`SimpleCADforDSH` is a plugin for **[DeepSeek Harness](https://github.com/deepseek-ai/DeepSeek-Harness) (dsh)** that turns text/image prompts into real, parametric CAD. It uses the official dsh plugin contract (host tools + client slot + skill) and does not fork or patch the dsh source.
+A CAD workbench inside [DeepSeek Harness](https://github.com/deepseek-ai/DeepSeek-Harness). Describe a part in chat, inspect the solid beside the conversation, edit dimensions and download STEP or GLB files.
 
-## LICENSE
+## Quick start
 
-MIT LICENSE
+Use Node.js 24 with npm and a Python environment containing build123d, NumPy, SciPy and Pillow. From the repository root, run
+
+```sh
+npm start
+```
+
+## License
+
+See [MIT](LICENSE) LICENSE.

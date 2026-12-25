@@ -1,3 +1,5 @@
+import { designTool } from './design.js'
+import { createActivity } from './activity.js'
 /**
  * SimpleCADforDSH out-of-tree dsh plugin. Registers CAD tools; does not live in
  * deepseek-harness / text-to-cad / Multi-Agent-CAD.
@@ -11,8 +13,8 @@ export const name = 'simplecadfordsh'
 export const inject = ['tools', 'webServer']
 
 const PLUGIN_DIR = dirname(fileURLToPath(import.meta.url))
-const PROJECT_ROOT = join(PLUGIN_DIR, '..', '..')
-const CLI = join(PROJECT_ROOT, 'SimpleCADforDSH', 'runtime', 'cad_cli.py')
+const PROJECT_ROOT = join(PLUGIN_DIR, '..')
+const CLI = join(PROJECT_ROOT, 'runtime', 'cad_cli.py')
 
 function pythonBin() {
   const configured = process.env.SIMPLECADFORDSH_PYTHON?.trim()
@@ -120,14 +122,6 @@ function workerJob(job, timeoutMs = 180000) {
   return p
 }
 
-function unimplemented(name, note) {
-  return {
-    ok: false,
-    unimplemented: true,
-    error: `${name} is reserved and not implemented yet. ${note}`,
-  }
-}
-
 const nameSchema = {
   type: 'string',
   description: 'Part stem. Files live under models/<name>.*',
@@ -188,16 +182,22 @@ function viewerUrl(name) {
 }
 
 export function apply(ctx) {
+  const activity = createActivity()
+  const register = tool => ctx.tools.register(activity.track(tool))
+  const design = activity.track(designTool(join(PROJECT_ROOT, 'models'), workerJob))
+  ctx.tools.register({...design, output: outputSchema(['ok'], {name:{type:'string'}})})
   attachCadRoutes(ctx, {
+    design,
+    activity,
     modelsDir: join(PROJECT_ROOT, 'models'),
-    previewDir: join(PROJECT_ROOT, 'SimpleCADforDSH', 'preview'),
+    previewDir: join(PROJECT_ROOT, 'viewer'),
     pythonBin: pythonBin(),
     cli: CLI,
     projectRoot: PROJECT_ROOT,
     workerJob,
   })
 
-  ctx.tools.register({
+  register({
     name: 'simplecadfordsh_brief',
     description:
       'Save a structured CAD brief to models/<name>.brief.json before writing code. '
@@ -274,7 +274,7 @@ export function apply(ctx) {
     },
   })
 
-  ctx.tools.register({
+  register({
     name: 'simplecadfordsh_gen',
     description:
       'Write models/<name>.step.py, run gen_step(), export STEP+GLB, return facts plus qa. The in-page SimpleCADforDSH pane opens on the right. '
@@ -314,7 +314,7 @@ export function apply(ctx) {
     },
   })
 
-  ctx.tools.register({
+  register({
     name: 'simplecadfordsh_inspect',
     description:
       'Re-measure an existing models/<name>.step.py without rewriting it. Skip after simplecadfordsh_gen. Use simplecadfordsh_qa if you only need pass/fail checks.',
@@ -347,7 +347,7 @@ export function apply(ctx) {
     },
   })
 
-  ctx.tools.register({
+  register({
     name: 'simplecadfordsh_qa',
     description:
       'Re-check an existing part: overall_dimension (if expect_size set), single_body, watertight. '
@@ -381,7 +381,7 @@ export function apply(ctx) {
     },
   })
 
-  ctx.tools.register({
+  register({
     name: 'simplecadfordsh_measure',
     description:
       'Measure named overall-axis sizes on an existing part (X/Y/Z bounding-box edges). '
@@ -425,7 +425,7 @@ export function apply(ctx) {
     },
   })
 
-  ctx.tools.register({
+  register({
     name: 'simplecadfordsh_export',
     description:
       'Export an existing models/<name>.step.py to mesh formats. Does not rewrite source. '
@@ -465,7 +465,7 @@ export function apply(ctx) {
     },
   })
 
-  ctx.tools.register({
+  register({
     name: 'simplecadfordsh_params',
     description:
       'Read editable parametric fields (length, width, height, hole_d) for models/<name>. '
@@ -498,7 +498,7 @@ export function apply(ctx) {
     },
   })
 
-  ctx.tools.register({
+  register({
     name: 'simplecadfordsh_apply',
     description:
       'Apply parametric edits to models/<name>.step.py, regenerate STEP+GLB, return fresh facts/qa. '
@@ -538,7 +538,7 @@ export function apply(ctx) {
     },
   })
 
-  ctx.tools.register({
+  register({
     name: 'simplecadfordsh_preview',
     description:
       'Show models/<name> in the in-page SimpleCADforDSH pane (right side of the dsh window). '
@@ -566,7 +566,7 @@ export function apply(ctx) {
     },
   })
 
-  ctx.tools.register({
+  register({
     name: 'simplecadfordsh_snapshot',
     description:
       'Render PNG orthographic (iso/front/right/top) views of a part to models/<name>.view_*.png. '
@@ -598,7 +598,7 @@ export function apply(ctx) {
     },
   })
 
-  ctx.tools.register({
+  register({
     name: 'simplecadfordsh_similarity',
     description:
       'Compare a generated part against a reference image via silhouette IoU (front/right/top). '
@@ -626,7 +626,7 @@ export function apply(ctx) {
     },
   })
 
-  ctx.tools.register({
+  register({
     name: 'simplecadfordsh_advice',
     description:
       'Generate rule-based AI suggestions from the latest QA + similarity + IR (text prompt intent). '
@@ -646,105 +646,6 @@ export function apply(ctx) {
     timeoutMs: 30000,
     async execute(args, exec) {
       return runCli(['advice', String(args.name)], exec?.signal)
-    },
-  })
-
-  ctx.tools.register({
-    name: 'simplecadfordsh_part',
-    description:
-      '[NOT IMPLEMENTED] Search/download a catalog standard part (screw, bearing). Do not call. Model a placeholder with simplecadfordsh_gen instead.',
-    parameters: {
-      type: 'object',
-      additionalProperties: false,
-      required: ['query'],
-      properties: {
-        query: { type: 'string', description: 'Catalog search, e.g. ISO 4762 M6x20' },
-        download: { type: 'boolean', description: 'If true, save STEP under models/ when implemented.' },
-      },
-    },
-    output: outputSchema(['ok'], {
-      unimplemented: { type: 'boolean' },
-      matches: { type: 'array', items: { type: 'object' } },
-    }),
-    timeoutMs: 15000,
-    async execute() {
-      return unimplemented('simplecadfordsh_part', 'Standard-part catalog is not wired. Placeholder-model with simplecadfordsh_gen.')
-    },
-  })
-
-  ctx.tools.register({
-    name: 'simplecadfordsh_assemble',
-    description:
-      '[NOT IMPLEMENTED] Mate multiple parts (face-to-face, coaxial) and check interference. Do not call. Keep one solid in simplecadfordsh_gen unless the user insists.',
-    parameters: {
-      type: 'object',
-      additionalProperties: false,
-      required: ['name', 'components'],
-      properties: {
-        name: { type: 'string', description: 'Assembly stem' },
-        components: {
-          type: 'array',
-          minItems: 2,
-          items: {
-            type: 'object',
-            additionalProperties: false,
-            required: ['name'],
-            properties: {
-              name: nameSchema,
-              role: { type: 'string', description: 'e.g. base, lid, shaft' },
-            },
-          },
-        },
-        mates: {
-          type: 'array',
-          items: {
-            type: 'object',
-            additionalProperties: false,
-            required: ['kind', 'a', 'b'],
-            properties: {
-              kind: { type: 'string', enum: ['face_to_face', 'coaxial'] },
-              a: { type: 'string', description: 'Component name' },
-              b: { type: 'string', description: 'Component name' },
-            },
-          },
-        },
-      },
-    },
-    output: outputSchema(['ok'], {
-      unimplemented: { type: 'boolean' },
-      step: { type: 'string' },
-      interfere: { type: 'boolean' },
-    }),
-    timeoutMs: 15000,
-    async execute() {
-      return unimplemented('simplecadfordsh_assemble', 'AssemblyHelper is not copied yet.')
-    },
-  })
-
-  ctx.tools.register({
-    name: 'simplecadfordsh_dfam',
-    description:
-      '[NOT IMPLEMENTED] Design-for-additive-manufacturing check on an STL (overhang, wall thickness). Do not call. Export STL with simplecadfordsh_export first when this exists.',
-    parameters: {
-      type: 'object',
-      additionalProperties: false,
-      required: ['name'],
-      properties: {
-        name: nameSchema,
-        process: {
-          type: 'string',
-          enum: ['fdm', 'sls', 'sla'],
-          description: 'Print process. Default fdm.',
-        },
-      },
-    },
-    output: outputSchema(['ok'], {
-      unimplemented: { type: 'boolean' },
-      findings: { type: 'array', items: { type: 'object' } },
-    }),
-    timeoutMs: 15000,
-    async execute() {
-      return unimplemented('simplecadfordsh_dfam', 'Copy dfam-check into SimpleCADforDSH/ before enabling.')
     },
   })
 
