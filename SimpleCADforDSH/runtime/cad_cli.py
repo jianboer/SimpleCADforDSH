@@ -21,7 +21,6 @@ from vision import best_iou, cad_silhouettes, cad_view_image, foreground_mask, g
 
 ROOT = Path(__file__).resolve().parents[1]
 MODELS = ROOT / "models"
-PREVIEW_URL = "http://127.0.0.1:3246"
 
 
 def _rel(path: Path) -> str:
@@ -981,7 +980,7 @@ def cmd_preview(stem_or_path: str, ensure_glb: bool = True) -> dict:
     open_path = files["step"] if files["step"].is_file() else next(
         p for p in files.values() if p is not None and p.is_file()
     )
-    viewer = f"{PREVIEW_URL}/?name={stem}"
+    viewer = f"/simplecadfordsh/view?name={quote(stem)}&embed=1"
     return {
         "ok": True,
         "name": stem,

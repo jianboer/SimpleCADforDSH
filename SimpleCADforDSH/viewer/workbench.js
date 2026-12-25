@@ -1034,7 +1034,12 @@ if (edgeToggle) edgeToggle.addEventListener('click', toggleEdges)
 const gridToggle = document.getElementById('toggle-grid')
 if (gridToggle) gridToggle.addEventListener('click', toggleGrid)
 
-document.getElementById('clear').addEventListener('click', clearSelect)
+let applyAbort = null
+let applyTimer = 0
+document.getElementById('clear').addEventListener('click', () => {
+  if (applyAbort) { applyAbort.abort(); return }
+  clearSelect()
+})
 document.getElementById('form').addEventListener('submit', async (event) => {
   event.preventDefault()
   // Read every editable field in the batch card into the params payload.
@@ -1048,13 +1053,19 @@ document.getElementById('form').addEventListener('submit', async (event) => {
     allParams[spec.id] = next
     touched = true
   })
-  if (!touched) return
+  if (!touched || applyAbort) return
   applyBtn.disabled = true
-  setStatus('正在重建几何…', '')
+  const controller = new AbortController()
+  applyAbort = controller
+  const started = Date.now()
+  const progress = () => setStatus(`正在重建几何… ${Math.round((Date.now() - started) / 1000)}s（点「取消」中止）`, '')
+  progress()
+  applyTimer = setInterval(progress, 1000)
   try {
     const res = await fetch(base + '/apply', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
+      signal: controller.signal,
       body: JSON.stringify({ name, params: allParams }),
     })
     const data = await res.json()
@@ -1076,8 +1087,15 @@ document.getElementById('form').addEventListener('submit', async (event) => {
     await Promise.all([renderIssues(), renderTree(), renderMetadata(), renderAdvice()])
     setStatus('参数已更新', 'ok')
   } catch (err) {
+    if (err?.name === 'AbortError') {
+      clearSelect()
+      setStatus('已取消重建', '')
+      return
+    }
     setStatus(err.message || String(err), 'error')
   } finally {
+    clearInterval(applyTimer)
+    applyAbort = null
     applyBtn.disabled = false
   }
 })

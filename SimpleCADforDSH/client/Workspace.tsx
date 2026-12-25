@@ -78,7 +78,7 @@ export function Workspace() {
         if (!file) return
         const stem=file.name.replace(/\.[^.]+$/,'')
         if(rows.some(r=>r.name===stem) && !confirm('覆盖同名模型 '+stem+'？')) return
-        task(async()=>{select(await upload(file));toggle(false)}, 'import')
+        task(async()=>{select(await upload(file, true));toggle(false)}, 'import')
       }}/>
       <button disabled={busy} aria-busy={pending==='import'} onClick={()=>input.current?.click()}>
         {pending==='import' ? '导入中…' : '导入'}

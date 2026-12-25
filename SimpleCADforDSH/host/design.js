@@ -24,12 +24,12 @@ export function designTool(modelsDir,worker) {
       name:{type:'string'},profile:{type:'string',enum:['rectangle','circle']},length:{type:'number'},width:{type:'number'},height:{type:'number'},hole:{type:'number'}
     }},
     timeoutMs:180000,
-    async execute(args) {
+    async execute(args, exec) {
       const job = designJob(args)
       const key = job.name.toLowerCase()
       if (pending.has(key) || readdirSync(modelsDir).some(f=>f.toLowerCase().startsWith(key+'.'))) throw Error('零件名已存在，请换一个名称')
       pending.add(key)
-      try { return {...await worker(job),name:job.name} }
+      try { return {...await worker(job, { signal: exec?.signal }),name:job.name} }
       finally { pending.delete(key) }
     }
   }

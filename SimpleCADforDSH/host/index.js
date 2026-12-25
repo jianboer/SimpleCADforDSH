@@ -4,10 +4,11 @@ import { createActivity } from './activity.js'
  * SimpleCADforDSH out-of-tree dsh plugin. Registers CAD tools; does not live in
  * deepseek-harness / text-to-cad / Multi-Agent-CAD.
  */
-import { spawn } from 'node:child_process'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { attachCadRoutes } from './routes.js'
+import { runCadCli } from './cli.js'
+import { createCadWorker } from './worker.js'
 
 export const name = 'simplecadfordsh'
 export const inject = ['tools', 'webServer']
@@ -28,98 +29,11 @@ function pythonBin() {
 }
 
 function runCli(cliArgs, signal, stdinText) {
-  return new Promise((resolve, reject) => {
-    const child = spawn(pythonBin(), [CLI, ...cliArgs], {
-      cwd: PROJECT_ROOT,
-      env: { ...process.env, PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8' },
-      windowsHide: true,
-    })
-    let stdout = ''
-    let stderr = ''
-    const onAbort = () => {
-      child.kill()
-    }
-    if (signal) {
-      if (signal.aborted) child.kill()
-      else signal.addEventListener('abort', onAbort, { once: true })
-    }
-    if (stdinText != null) {
-      child.stdin.on('error', () => {})
-      child.stdin.end(stdinText, 'utf8')
-    } else {
-      child.stdin.end()
-    }
-    child.stdout.on('data', (chunk) => {
-      stdout += chunk.toString('utf8')
-    })
-    child.stderr.on('data', (chunk) => {
-      stderr += chunk.toString('utf8')
-    })
-    child.on('error', reject)
-    child.on('close', (code) => {
-      if (signal) signal.removeEventListener('abort', onAbort)
-      const line = stdout.trim().split(/\r?\n/).filter(Boolean).at(-1) || ''
-      try {
-        resolve(JSON.parse(line))
-      } catch {
-        reject(new Error(stderr.trim() || stdout.trim() || `cad_cli exited ${code}`))
-      }
-    })
-  })
+  return runCadCli({ pythonBin: pythonBin(), cli: CLI, cwd: PROJECT_ROOT, args: cliArgs, signal, stdinText })
 }
 
 function textResult(value) {
   return [{ type: 'text', text: JSON.stringify(value, null, 2) }]
-}
-
-// ---- persistent build123d worker -------------------------------------------
-// `import build123d` (OCP/OpenCASCADE) costs ~14s per process. Spawning a fresh
-// cad_cli per op makes apply/gen ~17s; a long-lived worker pays that import once
-// and then serves newline-delimited jobs in ~1-2s. The worker is reused across
-// calls and respawns if it ever exits.
-let workerChild = null
-let workerTail = Promise.resolve()
-
-function spawnWorkerChild() {
-  workerChild = spawn(pythonBin(), [CLI, 'worker'], {
-    cwd: PROJECT_ROOT,
-    env: { ...process.env, PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8' },
-    windowsHide: true,
-    stdio: ['pipe', 'pipe', 'pipe'],
-  })
-  /* v8 ignore next -- stderr only carries import warnings; results go to stdout. */
-  workerChild.stderr.on('data', () => {})
-  return workerChild
-}
-
-function workerJob(job, timeoutMs = 180000) {
-  const run = () => new Promise((resolve, reject) => {
-    let child = workerChild
-    if (!child || child.exitCode !== null) child = spawnWorkerChild()
-    let buf = ''
-    let settled = false
-    const cleanup = () => { child.stdout.removeListener('data', onData) }
-    const onData = (chunk) => {
-      buf += chunk.toString('utf8')
-      const nl = buf.indexOf('\n')
-      if (nl < 0) return
-      const line = buf.slice(0, nl).trim()
-      buf = buf.slice(nl + 1)
-      if (!settled) { settled = true; cleanup(); clearTimeout(timer); resolve(JSON.parse(line)) }
-    }
-    const timer = setTimeout(() => {
-      if (settled) return
-      settled = true; cleanup()
-      try { child.kill() } catch {}
-      workerChild = null
-      reject(new Error('build123d worker timed out'))
-    }, timeoutMs)
-    child.stdout.on('data', onData)
-    child.stdin.write(JSON.stringify(job) + '\n')
-  })
-  const p = workerTail.then(run, run)
-  workerTail = p.catch(() => {})
-  return p
 }
 
 const nameSchema = {
@@ -183,6 +97,8 @@ function viewerUrl(name) {
 
 export function apply(ctx) {
   const activity = createActivity()
+  const worker = createCadWorker({ pythonBin: pythonBin(), cli: CLI, cwd: PROJECT_ROOT })
+  const workerJob = worker.job
   const register = tool => ctx.tools.register(activity.track(tool))
   const design = activity.track(designTool(join(PROJECT_ROOT, 'models'), workerJob))
   ctx.tools.register({...design, output: outputSchema(['ok'], {name:{type:'string'}})})
@@ -531,8 +447,8 @@ export function apply(ctx) {
       open: { type: 'string' },
     }),
     timeoutMs: 180000,
-    async execute(args) {
-      const result = await workerJob({ cmd: 'apply', name: String(args.name), params: args.params })
+    async execute(args, exec) {
+      const result = await workerJob({ cmd: 'apply', name: String(args.name), params: args.params }, { signal: exec?.signal })
       result.open = viewerUrl(args.name)
       return result
     },
@@ -589,12 +505,12 @@ export function apply(ctx) {
       images: { type: 'array', items: { type: 'string' } },
     }),
     timeoutMs: 180000,
-    async execute(args) {
+    async execute(args, exec) {
       return workerJob({
         cmd: 'snapshot',
         name: String(args.name),
         views: Array.isArray(args.views) ? args.views : [],
-      })
+      }, { signal: exec?.signal })
     },
   })
 
@@ -617,12 +533,12 @@ export function apply(ctx) {
       similarity: { type: 'object', additionalProperties: true },
     }),
     timeoutMs: 180000,
-    async execute(args) {
+    async execute(args, exec) {
       return workerJob({
         cmd: 'similarity',
         name: String(args.name),
         ref_image: args.ref_image ? String(args.ref_image) : '',
-      })
+      }, { signal: exec?.signal })
     },
   })
 
@@ -650,7 +566,7 @@ export function apply(ctx) {
   })
 
   // Pre-warm the persistent build123d worker so the ~14s OCP import overlaps with
-  // server startup instead of the first apply/gen. Errors are non-fatal: workerJob
-  // respawns on demand.
-  try { spawnWorkerChild() } catch { /* ignore */ }
+  // server startup instead of the first apply/gen. Errors are non-fatal: the
+  // worker respawns on demand.
+  try { worker.warm() } catch { /* ignore */ }
 }

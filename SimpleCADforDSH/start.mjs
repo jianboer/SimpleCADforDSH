@@ -1,5 +1,6 @@
 import { runtimeHome } from './runtime-home.mjs'
-import { existsSync, mkdirSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
+import { ensurePluginLink } from './plugin-link.mjs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
 
@@ -23,10 +24,7 @@ if (check.status !== 0) throw new Error('Set SIMPLECADFORDSH_PYTHON in .env.loca
 
 const modules = resolve(env.DSH_HOME, 'profiles/node_modules')
 mkdirSync(modules, { recursive: true })
-const link = resolve(modules, 'simplecadfordsh')
-const plugin = resolve('SimpleCADforDSH/host')
-if (!existsSync(link)) symlinkSync(plugin, link, 'junction')
-if (realpathSync(link) !== realpathSync(plugin)) throw new Error('Unexpected plugin link: ' + link)
+ensurePluginLink(resolve(modules, 'simplecadfordsh'), resolve('SimpleCADforDSH/host'))
 
 const patch = resolve(env.DSH_HOME, 'simplecad.patch.json')
 writeFileSync(patch, JSON.stringify([
@@ -35,7 +33,16 @@ writeFileSync(patch, JSON.stringify([
 ]))
 const cli = env.DSH_CLI || 'third_party/deepseek-harness/apps/cli/lib/bin.js'
 const args = ['web', '--patch', patch, '--no-open', '--port', env.SIMPLECAD_PORT || '3080']
-const command = existsSync(cli) ? [cli] : [env.npm_execpath, 'exec', '--yes', '--registry=https://registry.npmjs.org', '--', '@deepseek-ai/dsh@0.3.0-rc.4']
+// When the local harness CLI is not built, run the npm package matching the
+// checked-out submodule version instead of a separately pinned version.
+function dshPackageSpec() {
+  try {
+    const pkg = JSON.parse(readFileSync('third_party/deepseek-harness/apps/cli/package.json', 'utf8'))
+    if (pkg.name && pkg.version) return `${pkg.name}@${pkg.version}`
+  } catch {}
+  return '@deepseek-ai/dsh@0.3.0-rc.4'
+}
+const command = existsSync(cli) ? [cli] : [env.npm_execpath, 'exec', '--yes', '--registry=https://registry.npmjs.org', '--', dshPackageSpec()]
 const result = spawnSync(process.execPath, [...command, ...args], { stdio: 'inherit' })
 if (result.error) throw result.error
 process.exitCode = result.status ?? 1
