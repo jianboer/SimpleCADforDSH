@@ -128,6 +128,57 @@ test('aborts the in-flight worker job when the client disconnects', async (t) =>
   ])
 })
 
+test('forwards feature model operations to the worker', async (t) => {
+  const jobs = []
+  const { base } = await makeServer(t, {
+    workerJob: async (job) => {
+      jobs.push(job)
+      if (job.action === 'get') {
+        return { ok: true, name: job.name, hasModel: true, features: [{ id: 'f1', type: 'sketch', params: {} }], canUndo: true, canRedo: false }
+      }
+      if (job.action === 'remove') return { ok: false, error: '未找到特征：missing' }
+      return { ok: true, name: job.name, features: [], facts: {}, qa: {}, canUndo: true, canRedo: false }
+    },
+  })
+  const get = await fetch(`${base}/model?name=plate`)
+  assert.equal(get.status, 200)
+  assert.equal((await get.json()).features.length, 1)
+  assert.equal(jobs.at(-1).action, 'get')
+
+  const added = await fetch(`${base}/model/feature`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ name: 'plate', action: 'add', feature: { type: 'hole', params: { diameter: 10, depth: 'through' } } }),
+  })
+  assert.equal(added.status, 200)
+  assert.equal(jobs.at(-1).cmd, 'model')
+  assert.equal(jobs.at(-1).action, 'add')
+  assert.equal(jobs.at(-1).feature.type, 'hole')
+
+  const removed = await fetch(`${base}/model/feature`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ name: 'plate', action: 'remove', feature_id: 'missing' }),
+  })
+  assert.equal(removed.status, 400)
+  assert.match((await removed.json()).error, /未找到特征/)
+
+  const undo = await fetch(`${base}/model/undo`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ name: 'plate' }),
+  })
+  assert.equal(undo.status, 200)
+  assert.equal(jobs.at(-1).action, 'undo')
+  const redo = await fetch(`${base}/model/redo`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ name: 'plate' }),
+  })
+  assert.equal(redo.status, 200)
+  assert.equal(jobs.at(-1).action, 'redo')
+})
+
 test('delegates STEP import to the worker and cleans up the temp file', async (t) => {
   const jobs = []
   const { modelsDir, base } = await makeServer(t, {
@@ -144,4 +195,19 @@ test('delegates STEP import to the worker and cleans up the temp file', async (t
   const ensure = await fetch(`${base}/ensure-glb?name=part`)
   assert.equal(ensure.status, 200)
   assert.equal(jobs.at(-1).cmd, 'preview')
+})
+test('save-as creates independent artifacts and preserves imported base references', async t=>{
+  const {modelsDir,base}=await makeServer(t)
+  writeFileSync(join(modelsDir,'part.step'),'step')
+  writeFileSync(join(modelsDir,'part.glb'),GLB)
+  writeFileSync(join(modelsDir,'.part.base.step'),'base')
+  writeFileSync(join(modelsDir,'part.model.json'),JSON.stringify({name:'part',features:[{params:{step:'.part.base.step'}}]}))
+  const save=target=>fetch(base+'/save',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({name:'part',target})})
+  assert.equal((await save('copy')).status,200)
+  const model=JSON.parse(readFileSync(join(modelsDir,'copy.model.json'),'utf8'))
+  assert.equal(model.name,'copy')
+  assert.equal(model.features[0].params.step,'.copy.base.step')
+  assert.equal(readFileSync(join(modelsDir,'.copy.base.step'),'utf8'),'base')
+  assert.equal((await save('copy')).status,400)
+  assert.equal((await save('part')).status,200)
 })

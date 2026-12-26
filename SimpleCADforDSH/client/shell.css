@@ -19,10 +19,16 @@
 .sc-pane[data-theme=dark] { --sc-text:#eee; --sc-muted:#aaa; --sc-border:#383838; --sc-hover:#303030; --sc-bg:var(--dsw-alias-bg-base,#1b1b1b); color-scheme:dark }
 .sc-pane[data-theme=light] { --sc-text:#202020; --sc-muted:#707070; --sc-border:#e2e2e2; --sc-hover:#f0f0f0; --sc-bg:var(--dsw-alias-bg-base,#fff); color-scheme:light }
 
-.sc-layout { padding-right:var(--sc-width); box-sizing:border-box }
+.sc-layout { padding-right:var(--sc-width); box-sizing:border-box; transition:padding-right 200ms cubic-bezier(.2,.8,.2,1) }
+.sc-pane { opacity:0; transform:translateX(28px); transition:transform 200ms cubic-bezier(.2,.8,.2,1),opacity 160ms ease; will-change:transform,opacity }
+.sc-pane[data-open=true] { opacity:1; transform:translateX(0) }
+.sc-pane[data-open=false] { pointer-events:none }
+@media(prefers-reduced-motion:reduce){
+  .sc-pane,.sc-layout { transition:none!important }
+}
 .sc-pane,.sc-launch,.sc-result { font:13px/1.5 "Segoe UI","Microsoft YaHei",sans-serif }
 .sc-pane header,.sc-launch,.sc-result { display:flex; align-items:center; gap:8px }
-.sc-pane header { gap:10px; flex-wrap:nowrap; min-height:36px; padding:10px 16px; background:transparent; color:var(--sc-text); border-bottom:1px solid var(--sc-border) }
+.sc-pane header { gap:5px; flex-wrap:nowrap; min-height:32px; padding:5px 12px; background:transparent; color:var(--sc-text); border-bottom:1px solid var(--sc-border) }
 .sc-pane header strong { font-size:14px; font-weight:600; letter-spacing:-.2px }
 .sc-pane header span { flex:1; color:var(--sc-muted); font-size:12px; padding-left:8px; border-left:1px solid var(--sc-border); overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
 .sc-pane header svg,.sc-content a { color:var(--sc-muted) }
@@ -52,9 +58,32 @@
 .sc-content section div,.sc-content p { color:var(--sc-muted); line-height:1.8 }
 .sc-content a { font-family:Consolas,monospace; text-decoration:none }
 .sc-content a:hover { text-decoration:underline }
-.sc-pane header button[aria-busy] { min-width:5em }
+.sc-document button { display:inline-flex; align-items:center; justify-content:center; white-space:nowrap; min-height:28px }
+.sc-document>strong { margin-right:6px }
+.sc-document>span { min-width:0 }
+.sc-document>button[aria-label="刷新"] { margin-left:4px }
+.sc-document>button:has(svg) { padding:5px }
+.sc-document>button:has(svg):hover svg { color:var(--sc-text) }
+.sc-pane .sc-commands { gap:3px; padding:6px 10px }
+.sc-mode,.sc-history-buttons { display:flex; align-items:center; gap:2px }
+.sc-mode { padding:2px; background:var(--sc-hover); border-radius:6px; margin-right:8px }
+.sc-mode button { padding:2px 9px; font-size:12px; color:var(--sc-muted) }
+.sc-mode button[aria-pressed=true] { background:var(--sc-bg); color:var(--sc-text); border-radius:4px; box-shadow:0 1px 2px #0002 }
+.sc-mode-title { color:var(--sc-muted); font-size:12px }
+.sc-history-buttons { margin-left:auto; border-left:1px solid var(--sc-border); padding-left:6px }
+.sc-history-buttons button { font:18px/1 "Segoe UI Symbol",sans-serif; padding:4px 7px }
+@container(max-width:680px){
+  .sc-pane .sc-commands { padding:5px 6px; gap:1px }
+  .sc-commands .sc-menu-wrap>button { padding:5px; gap:3px; font-size:12px }
+  .sc-mode { margin-right:3px }
+  .sc-history-buttons { padding-left:3px }
+}
+@container(max-width:490px){
+  .sc-document>svg,.sc-commands .sc-caret { display:none }
+  .sc-commands .sc-menu-wrap:nth-last-child(-n+3) .sc-menu { left:auto; right:0 }
+}
 .sc-notice { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:4px 12px; background:var(--sc-hover); color:var(--sc-text); overflow-wrap:anywhere }
-@media(max-width:1080px){.sc-content nav {position:absolute; inset:0 auto 0 0;z-index:2}}
+
 
 .sc-tools { display:flex; align-items:center; gap:4px; padding:7px 12px; border-bottom:1px solid var(--sc-border); flex-wrap:wrap }
 .sc-tools small { color:var(--sc-muted); margin:0 6px }
@@ -73,15 +102,13 @@
 .sc-design fieldset>div:last-child { display:flex; justify-content:flex-end; gap:8px }
 .sc-design button[type=submit] { background:var(--sc-text); color:var(--sc-bg); padding:6px 14px }
 @container(max-width:600px) {
-  .sc-pane header { gap:3px; padding:6px; flex-wrap:wrap }
+  .sc-pane header { gap:2px; padding:4px 7px }
   .sc-pane header strong,.sc-tools small { display:none }
   .sc-tools { gap:1px; padding:6px }
   .sc-tools button { padding:5px }
   .sc-design { grid-template-columns:1fr; grid-template-rows:210px auto }
   .sc-sketch svg { height:200px }
 }
-
-.sc-design ~ .sc-content { display:none }
 
 /* Match Harness settings in both the expanded sidebar and the icon rail. */
 .sc-launch[data-wide] {
@@ -123,3 +150,76 @@
 
 .sc-files {gap:6px;flex-wrap:wrap}
 .sc-files button {margin-left:auto}
+
+.sc-tools { position:relative }
+.sc-menu-wrap { position:relative; display:inline-flex }
+.sc-menu { position:absolute; top:calc(100% + 4px); left:0; z-index:10; min-width:96px; display:flex; flex-direction:column; padding:4px; gap:2px; border:1px solid var(--sc-border); border-radius:8px; background:var(--sc-bg); box-shadow:0 4px 14px rgb(0 0 0 / 14%) }
+.sc-menu button { width:100%; justify-content:flex-start; padding:6px 10px }
+.sc-caret { font-size:10px; color:var(--sc-muted) }
+.sc-tools button:disabled { opacity:.45; cursor:default }
+.sc-draft { display:flex; flex-direction:column; flex:1; min-height:0 }
+
+.sc-draft>svg { min-height:0; flex:1; width:100%; cursor:crosshair; touch-action:none; outline:none }
+.sc-draft span { margin-right:auto; font-variant-numeric:tabular-nums }
+.sc-design select { background:var(--sc-bg); color:inherit; border:1px solid var(--sc-border); padding:5px; width:112px; border-radius:5px }
+.sc-menu { white-space:nowrap; z-index:20 }
+.sc-tools button[aria-expanded=true] { background:var(--sc-hover) }
+.sc-extrude { display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:9px 12px; border-top:1px solid var(--sc-border) }
+.sc-extrude strong { margin-right:auto; font-weight:500 }
+.sc-extrude label { display:flex; align-items:center; gap:6px; color:var(--sc-muted) }
+.sc-extrude input { width:88px; padding:5px 6px; border:1px solid var(--sc-border); background:var(--sc-bg); color:var(--sc-text); border-radius:4px; font:inherit }
+.sc-extrude input:focus { outline:1px solid var(--sc-text) }
+.sc-extrude button[type=submit] { background:var(--sc-text); color:var(--sc-bg); padding:5px 14px }
+.sc-extrude [role=alert] { flex-basis:100%; color:var(--sc-text) }
+.sc-constraint,.sc-extrude select { color:var(--sc-text); background:var(--sc-bg); font:inherit; border:1px solid var(--sc-border); border-radius:4px; padding:5px }
+.sc-extrude input[type=number] { width:76px; text-align:right; font-variant-numeric:tabular-nums }
+.sc-extrude button:disabled { opacity:.5 }
+.sc-draft .sc-tools button:disabled { opacity:.4 }
+/* Sketch and solid workspaces share a right-hand task column. */
+.sc-draft { display:grid; grid-template-columns:minmax(0,1fr) 248px; grid-template-rows:auto minmax(0,1fr); min-width:0 }
+.sc-draft>.sc-tools { grid-column:1/-1 }
+.sc-draft>svg { grid-column:1; grid-row:2; height:100%; min-width:0 }
+.sc-sketch-panel { grid-column:2; grid-row:2; overflow:auto; min-width:0; border-left:1px solid var(--sc-border); background:var(--sc-bg) }
+.sc-sketch-heading { padding:8px 12px; border-bottom:1px solid var(--sc-border); font-weight:600; font-size:12px }
+.sc-sketch-panel .sc-tools,.sc-sketch-panel .sc-extrude { display:flex; flex-direction:column; align-items:stretch; padding:10px; gap:8px; border:0 }
+.sc-sketch-panel label { display:flex; align-items:center; justify-content:space-between; min-width:0 }
+.sc-sketch-panel .sc-coordinates { margin:0; font-size:11px; color:var(--sc-muted); padding:4px 0 8px }
+.sc-sketch-panel input { min-width:0; width:90px; box-sizing:border-box }
+.sc-sketch-panel button { text-align:left; padding:6px 8px; border:1px solid var(--sc-border) }
+.sc-sketch-panel button[type=submit] { text-align:center }
+.sc-sketch-panel .sc-fit { margin:0 10px 10px; width:calc(100% - 20px); box-sizing:border-box }
+.sc-sketch-panel select { width:100% }
+.sc-extrema { font-size:11px; font-variant-numeric:tabular-nums }
+.sc-extrema>div { display:flex; justify-content:space-between; padding:5px 0; gap:6px }
+.sc-extrema b { font-weight:500 }
+.sc-document .sc-menu { right:0; left:auto; min-width:138px }
+@container(max-width:650px) and (min-width:511px) { .sc-draft { grid-template-columns:minmax(0,1fr) 38% } }
+@container(max-width:510px) { .sc-draft { grid-template-columns:minmax(0,1fr) 40% } .sc-sketch-panel input { width:65px } }
+.sc-draft>.sc-tools { grid-column:1; grid-row:1 }
+.sc-sketch-panel { grid-row:1 / span 2 }
+.sc-sketch-heading { min-height:34px; box-sizing:border-box }
+.sc-draft { grid-template-rows:minmax(0,1fr) }
+.sc-draft>svg { grid-row:1 }
+.sc-sketch-panel { grid-row:1 }
+.sc-pane .sc-commands { flex-wrap:nowrap; min-width:0 }
+.sc-commands>button { white-space:nowrap; padding:5px 7px }
+
+/* Both workspaces share docked document navigation below the command row. */
+.sc-pane { display:grid; grid-template-columns:minmax(0,1fr); grid-template-rows:auto auto auto minmax(0,1fr) }
+.sc-document { grid-column:1/-1; grid-row:1; min-width:0 }
+.sc-notice { grid-column:1/-1; grid-row:2 }
+.sc-commands { grid-column:1/-1; grid-row:3 }
+.sc-draft,.sc-design,.sc-content { grid-column:1/-1; grid-row:4; min-width:0; min-height:0 }
+.sc-content { overflow:hidden }
+.sc-content nav { position:static; inset:auto; width:220px; height:100%; min-width:0; z-index:auto }
+.sc-pane:has(:is(.sc-draft,.sc-design)):has(.sc-content nav) { grid-template-columns:220px minmax(0,1fr) }
+.sc-pane:has(:is(.sc-draft,.sc-design)) .sc-content { display:none }
+.sc-pane:has(:is(.sc-draft,.sc-design)):has(.sc-content nav) .sc-content { display:contents }
+.sc-pane:has(:is(.sc-draft,.sc-design)):has(.sc-content nav) :is(.sc-draft,.sc-design) { grid-column:2 }
+.sc-pane:has(:is(.sc-draft,.sc-design)) .sc-content nav { grid-column:1; grid-row:4; width:100%; background:var(--sc-bg) }
+.sc-pane:has(:is(.sc-draft,.sc-design)) .sc-content iframe { display:none }
+.sc-files { gap:5px; flex-wrap:wrap }
+@container(max-width:650px){
+  .sc-content nav { width:170px; padding:10px }
+  .sc-pane:has(:is(.sc-draft,.sc-design)):has(.sc-content nav) { grid-template-columns:170px minmax(0,1fr) }
+}

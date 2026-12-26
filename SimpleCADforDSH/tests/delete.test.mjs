@@ -7,7 +7,7 @@ import { deleteModel } from '../host/delete-model.js'
 test('remove only the exact generated model family and invalidate latest', t=>{
   const dir=mkdtempSync(join(tmpdir(),'sc-test-'))
   t.after(()=>rmSync(dir,{recursive:true,force:true}))
-  for(const suffix of ['.step','.step.py','.glb','.ir.json','.view_iso.png','.qa.json','.ref.png','2.step','.txt'])
+  for(const suffix of ['.step','.step.py','.glb','.ir.json','.view_iso.png','.qa.json','.ref.png','.model.json','.history.json','2.step','.txt'])
     writeFileSync(join(dir,'盘'+suffix),'')
   writeFileSync(join(dir,'.simplecadfordsh-latest.json'),JSON.stringify({name:'盘'}))
   assert.throws(()=>deleteModel(dir,'../盘'))

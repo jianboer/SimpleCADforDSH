@@ -7,6 +7,10 @@
   "loaders/GLTFLoader.js": "../../node_modules/three/examples/jsm/loaders/GLTFLoader.js",
   "utils/BufferGeometryUtils.js": "../../node_modules/three/examples/jsm/utils/BufferGeometryUtils.js",
   "appearance.js": "appearance.js",
+  "body-preview.js": "body-preview.js",
+  "features.js": "features.js",
+  "selection.js": "selection.js",
+  "measure.js": "measure.js",
   "geometry.js": "geometry.js",
   "world-axes.js": "world-axes.js",
   "navigation.js": "navigation.js"

@@ -13,11 +13,13 @@ import sys
 import time
 import traceback
 from pathlib import Path
+from document_transaction import document_edit
 from urllib.parse import quote
 
 from ir import brief_view, build_ir
 from params import extract_params, load_ir, update_ir, update_source, validate_parameterized_source
 from vision import best_iou, cad_silhouettes, cad_view_image, foreground_mask, grade, reference_grid
+import features
 
 ROOT = Path(__file__).resolve().parents[1]
 MODELS = ROOT / "models"
@@ -138,10 +140,12 @@ def _shape_facts(shape) -> dict:
         volume = None
     if volume is not None:
         facts["volume_mm3"] = volume
+    if hasattr(shape, "area"):
+        facts["area_mm2"] = round(float(shape.area), 4)
     return facts
 
 
-def _build_qa(facts: dict, expect_size: list[float] | None, tol: float) -> dict:
+def _build_qa(facts: dict, expect_size: list[float] | None, tol: float, expected_bodies: int = 1) -> dict:
     checks: list[dict] = []
     if expect_size:
         if len(expect_size) != 3:
@@ -173,8 +177,9 @@ def _build_qa(facts: dict, expect_size: list[float] | None, tol: float) -> dict:
     solid_count = int(facts.get("solid_count") or 0)
     checks.append(
         {
-            "id": "single_body",
-            "pass": solid_count == 1,
+            "id": "single_body" if expected_bodies == 1 else "body_count",
+            "expected": expected_bodies,
+            "pass": solid_count == expected_bodies,
             "solid_count": solid_count,
         }
     )
@@ -228,7 +233,8 @@ def _result_for_shape(
         from build123d import export_step
 
         step_path = script.with_name(f"{stem}.step")
-        export_step(shape, str(step_path))
+        if export_step(shape, str(step_path)) is False:
+            raise RuntimeError("STEP 导出失败")
         result["step"] = _rel(step_path)
         glb_path = script.with_name(f"{stem}.glb")
         try:
@@ -236,7 +242,12 @@ def _result_for_shape(
                 result["glb"] = _rel(glb_path)
         except Exception as exc:
             result["glb_error"] = str(exc)
-    qa = _build_qa(facts, expect_size, tol)
+    model = features.load_model(MODELS, stem) if features.model_path(MODELS, stem).is_file() else None
+    items = model["features"] if model else []
+    extra = sum(f["type"] == "body" for f in items)
+    extra += sum(f["params"]["count"]-1 for f in items if f["type"] in ("linear","polar"))
+    consumed = sum(f["type"] == "boolean" and "tool" in f["params"] and not f["params"].get("keep") for f in items)
+    qa = _build_qa(facts, expect_size, tol, 1 + extra - consumed)
     result["qa"] = qa
     result["ok"] = qa["pass"]
     # Persist QA per part so the preview Issues section can read it without regenerate.
@@ -251,7 +262,8 @@ def _result_for_shape(
     try:
         _write_topology_sidecar(shape, stem)
     except Exception:
-        pass
+        if model is not None and export_step_file:
+            raise
     ir_path = MODELS / f"{stem}.ir.json"
     if ir_path.is_file():
         result["ir"] = _rel(ir_path)
@@ -326,8 +338,8 @@ def _should_publish_latest(command: str, result: dict) -> bool:
     """
     if not result.get("name"):
         return False
-    if command in {"write-gen", "gen", "apply", "import"}:
-        return True
+    if command in {"write-gen", "gen", "apply", "import", "model"}:
+        return bool(result.get("facts")) if command == "model" else True
     if command == "export":
         exports = result.get("exports")
         return isinstance(exports, dict) and bool(exports.get("glb"))
@@ -468,8 +480,252 @@ def cmd_params(stem_or_path: str) -> dict:
     return {"ok": True, "name": stem, **extracted}
 
 
+def _document_revision(stem):
+    paths = [MODELS / (stem + suffix) for suffix in (".model.json", ".step.py", ".step")]
+    return "|".join(str(p.stat().st_mtime_ns) if p.is_file() else "-" for p in paths)
+
+
+def _model_response(stem: str, result: dict, model: dict, history: dict) -> dict:
+    script = _models_script(stem)
+    source = script.read_text(encoding="utf-8") if script.is_file() else ""
+    ir = load_ir(MODELS / f"{stem}.ir.json")
+    result["revision"] = _document_revision(stem)
+    result["features"] = model["features"]
+    result["params"] = extract_params(ir, source)
+    result["canUndo"] = bool(history["past"])
+    result["canRedo"] = bool(history["future"])
+    return result
+
+
+def _write_model_and_build(
+    stem: str,
+    model: dict,
+    expect_size: list[float] | None = None,
+) -> dict:
+    """Evaluate the feature model first, then commit files; restore on failure."""
+    script = _models_script(stem)
+    shape = features.evaluate_model(model, models_dir=MODELS)
+    source = features.render_script(model)
+    MODELS.mkdir(parents=True, exist_ok=True)
+    features.save_model(MODELS, stem, model)
+    script.write_text(source, encoding="utf-8")
+    result = _result_for_shape(script, shape, expect_size, 0.2, export_step_file=True)
+    if not result.get("glb") or _glb_bad(MODELS / f"{stem}.glb"):
+        raise RuntimeError(result.get("glb_error") or "预览导出失败")
+    if not result["ok"]:
+        raise ValueError("几何检查未通过，已恢复原模型")
+    return result
+
+
+def _legacy_base_model(stem: str) -> dict:
+    script = _models_script(stem)
+    if script.is_file():
+        source = script.read_text(encoding="utf-8")
+        ir = load_ir(MODELS / f"{stem}.ir.json")
+        values = extract_params(ir, source)["values"]
+        return features.build_model(stem, [
+            {"id": "f1", "type": "base", "params": {"code": source, "params": values}},
+        ])
+    step = MODELS / f"{stem}.step"
+    if step.is_file():
+        import shutil
+        source = MODELS / f".{stem}.base.step"
+        shutil.copyfile(step, source)
+        return features.build_model(stem, [
+            {"id": "f1", "type": "base", "params": {"step": source.name}},
+        ])
+    raise ValueError("该零件不支持特征编辑")
+
+
+def _link_sketches(items, existing=None):
+    result=[]
+    used=list(existing or [])
+    reserved={item.get("id") for item in items if isinstance(item,dict) and item.get("id")}
+    for item in items:
+        params=item.get("params") or {}
+        if item.get("type") in ("primitive","body","pocket") and params.get("sketched") and not params.get("profile_ref"):
+            sketch_id="sketch_"+(item.get("id") or features.next_feature_id(used))
+            while sketch_id in reserved or any(f.get("id")==sketch_id for f in used):
+                sketch_id += "_1"
+            profile={"id":sketch_id,"type":"profile","name":"草图","params":{k:v for k,v in params.items() if k not in ("height","direction","through","revolve","angle","target")}}
+            used.append(profile)
+            result.append(profile)
+            fid=item.get("id") or features.next_feature_id(used)
+            while not item.get("id") and fid in reserved:
+                fid += "_1"
+            feature={**item,"id":fid,"params":{"profile_ref":sketch_id,**{k:v for k,v in params.items() if k in ("height","direction","through","revolve","angle","target")}}}
+            used.append(feature);result.append(feature)
+        else:
+            # Keep stable IDs on existing documents and Agent feature payloads.
+            used.append(item);result.append(item)
+    return result
+
+
+def cmd_model(action: str, name: str, payload: dict | None = None) -> dict:
+    stem = _models_stem(name)
+    if (payload or {}).get("revision") is not None and payload["revision"] != _document_revision(stem):
+        raise ValueError("文档已被其他操作修改，请刷新模型后重新选择")
+    if action == "get":
+        return _model_action(action, stem, payload or {})
+    with document_edit(MODELS, stem):
+        return _model_action(action, stem, payload or {})
+
+
+def _model_action(action, stem, payload):
+    if action == "get":
+        model = features.load_model(MODELS, stem)
+        history = features.load_history(MODELS, stem)
+        editable = (
+            model is not None
+            or _models_script(stem).is_file()
+            or (MODELS / f"{stem}.step").is_file()
+        )
+        return {
+            "ok": True,
+            "name": stem,
+            "revision": _document_revision(stem),
+            "hasModel": model is not None,
+            "editable": editable,
+            "features": (model or {}).get("features", []),
+            "params": features.summary(model),
+            "canUndo": bool(history["past"]),
+            "canRedo": bool(history["future"]),
+        }
+    if action == "create":
+        if (
+            features.model_path(MODELS, stem).is_file()
+            or _models_script(stem).is_file()
+            or (MODELS / f"{stem}.step").is_file()
+            or (MODELS / f"{stem}.glb").is_file()
+        ):
+            raise ValueError("零件名已存在，请换一个名称")
+        raw = payload.get("features")
+        if not isinstance(raw, list) or not raw:
+            raise ValueError("创建模型需要特征列表")
+        raw = _link_sketches(raw)
+        model = features.build_model(stem, raw)
+        expect = payload.get("expect_size")
+        result = _write_model_and_build(stem, model, expect)
+        history = {"past": [], "future": []}
+        features.save_history(MODELS, stem, history)
+        return _model_response(stem, result, model, history)
+    model = features.load_model(MODELS, stem)
+    if model is None:
+        if action in ("add", "update", "remove"):
+            model = _legacy_base_model(stem)
+        elif action == "undo":
+            raise ValueError("没有可撤销的操作")
+        elif action == "redo":
+            raise ValueError("没有可重做的操作")
+        else:
+            raise ValueError("该零件不支持特征编辑")
+    current = features.validate_model(model)
+    history = features.load_history(MODELS, stem)
+    if action == "recompute":
+        return _model_response(stem,_write_model_and_build(stem,current),current,history)
+    if action == "undo":
+        if not history["past"]:
+            raise ValueError("没有可撤销的操作")
+        new_model = features.validate_model(history["past"].pop())
+        history["future"].append(current)
+        result = _write_model_and_build(stem, new_model)
+        features.save_history(MODELS, stem, history)
+        return _model_response(stem, result, new_model, history)
+    if action == "redo":
+        if not history["future"]:
+            raise ValueError("没有可重做的操作")
+        new_model = features.validate_model(history["future"].pop())
+        history["past"].append(current)
+        result = _write_model_and_build(stem, new_model)
+        features.save_history(MODELS, stem, history)
+        return _model_response(stem, result, new_model, history)
+    if action == "add":
+        candidate = payload.get("feature")
+        if isinstance(candidate,dict) and candidate.get("type") in ("fillet","chamfer","shell"):
+            from topology_refs import topology_descriptor
+            shape = features.evaluate_model(current,models_dir=MODELS)
+            params = candidate.get("params") or {}
+            owner = shape
+            target = params.get("target")
+            if target:
+                keys = getattr(shape,"document_ids",[])
+                if target not in keys:
+                    raise ValueError("目标实体不存在")
+                owner = shape.children[keys.index(target)]
+            entities = owner.faces() if candidate["type"]=="shell" else owner.edges()
+            indices = [params.get("face")] if candidate["type"]=="shell" else params.get("edges",[])
+            if not indices or any(not isinstance(i,int) or isinstance(i,bool) or i<0 or i>=len(entities) for i in indices):
+                raise ValueError("所选拓扑编号无效")
+            candidate = {**candidate,"params":{**params,"topology_refs":[topology_descriptor(entities[i],owner) for i in indices]}}
+            payload = {**payload,"feature":candidate}
+    if action == "add":
+        candidate=payload.get("feature")
+        if isinstance(candidate,dict) and candidate.get("params",{}).get("sketched") and candidate["type"] in ("body","pocket"):
+            linked=_link_sketches([candidate],current["features"])
+            new_model=current
+            for feature in linked:
+                new_model=features.add_feature(new_model,feature)
+        else:
+            new_model = features.add_feature(current, candidate)
+    elif action == "update":
+        feature_id = str(payload.get("feature_id") or "")
+        updates = payload.get("feature") if isinstance(payload.get("feature"), dict) else payload.get("params")
+        new_model = features.update_feature(current, feature_id, updates)
+    elif action == "remove":
+        new_model = features.remove_feature(current, str(payload.get("feature_id") or ""))
+    else:
+        raise ValueError(f"未知模型操作：{action}")
+    result = _write_model_and_build(stem, new_model)
+    history["past"].append(current)
+    history["past"] = history["past"][-features.HISTORY_LIMIT:]
+    history["future"] = []
+    features.save_history(MODELS, stem, history)
+    return _model_response(stem, result, new_model, history)
+
+
+def _apply_feature_params(stem: str, model: dict, values: dict) -> dict:
+    with document_edit(MODELS, stem):
+        return _commit_params(stem, model, values)
+
+
+def _commit_params(stem, model, values):
+    current = features.validate_model(model)
+    updates = {
+        key: values[key]
+        for key in ("length", "width", "height", "hole_d")
+        if isinstance(values, dict) and values.get(key) not in (None, "")
+    }
+    if not updates:
+        raise ValueError("没有可应用的参数")
+    new_model = features.apply_params(current, updates)
+    merged = {k: float(v) for k, v in features.summary(new_model).items()}
+    merged.update({key: float(value) for key, value in updates.items()})
+    expect = [merged["length"], merged["width"], merged["height"]] if all(
+        key in merged for key in ("length", "width", "height")
+    ) else None
+    if any(f["type"] in ("body","boolean","rotate","scale","linear","polar","pocket","shell") for f in new_model["features"]):
+        expect = None
+    result = _write_model_and_build(stem, new_model, expect)
+    history = features.load_history(MODELS, stem)
+    history["past"].append(current)
+    history["past"] = history["past"][-features.HISTORY_LIMIT:]
+    history["future"] = []
+    features.save_history(MODELS, stem, history)
+    ir_path = MODELS / f"{stem}.ir.json"
+    ir = load_ir(ir_path)
+    if ir and all(key in merged for key in ("length", "width", "height")):
+        ir_path.write_text(
+            json.dumps(update_ir(ir, stem, merged), ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+    return _model_response(stem, result, new_model, history)
+
+
 def cmd_apply(stem_or_path: str, values: dict) -> dict:
     stem = _models_stem(stem_or_path)
+    model = features.load_model(MODELS, stem)
+    if model is not None:
+        return _apply_feature_params(stem, model, values)
     script = _models_script(stem)
     ir_path = MODELS / f"{stem}.ir.json"
     ir = load_ir(ir_path)
@@ -531,6 +787,10 @@ def cmd_worker() -> int:
         try:
             if mod is not None:
                 importlib.reload(mod)  # pick up edits to cad_cli.py before dispatch
+                if "operations" in sys.modules:
+                    importlib.reload(sys.modules["operations"])
+                if "features" in sys.modules:
+                    importlib.reload(sys.modules["features"])
             if cmd == "gen":
                 source = req.get("source", "")
                 name = str(req.get("name", "part"))
@@ -573,6 +833,12 @@ def cmd_worker() -> int:
                 if not name:
                     raise ValueError("advice needs a name")
                 result = fc("cmd_advice", name)
+            elif cmd == "model":
+                action = str(req.get("action") or "")
+                name = str(req.get("name") or "")
+                if not action or not name:
+                    raise ValueError("model needs action and name")
+                result = fc("cmd_model", action, name, req)
             else:
                 raise ValueError(f"unknown worker cmd: {cmd!r}")
             if fc("_should_publish_latest", str(cmd or ""), result):
@@ -654,12 +920,22 @@ def _export_glb_trimesh(shape, path: Path, tol: float = 0.001, ang: float = 0.1)
 def _export_glb(shape, path: Path, tol: float = 0.001, ang: float = 0.1) -> bool:
     """Export a GLB the viewer can render. One mesh PER B-rep FACE, so the in-page
     viewer picks/maps a whole face (planar AND curved) by its mesh — not a sliver.
-    Falls back to build123d's OCCT writer only if trimesh fails on this shape."""
+    Falls back to the OCP step mesh writer, which keeps build123d mm/Z-up
+    coordinates so they match the topology sidecar (build123d's glTF writer
+    rescales to metres and adds a rotation node)."""
     try:
         return _export_glb_trimesh(shape, path, tol, ang)
     except Exception:
-        from build123d import export_gltf
-        return bool(export_gltf(shape, str(path), binary=True))
+        from step_mesh import write_step_mesh
+        from uuid import uuid4
+
+        tmp = path.with_name(f".{uuid4().hex}.tmp")
+        try:
+            write_step_mesh(shape, tmp)
+            tmp.replace(path)
+            return True
+        finally:
+            tmp.unlink(missing_ok=True)
 
 
 def _step_preview(shape, stem, glb):
@@ -684,6 +960,13 @@ def _write_topology_sidecar(shape, stem: str, counts=None) -> None:
     def _vec(v):
         return [float(v.X), float(v.Y), float(v.Z)]
 
+    owners = {}
+    edge_owners = {}
+    local_faces = {}
+    for key, child in zip(getattr(shape, "document_ids", []), getattr(shape, "children", [])):
+        owners.update((face, key) for face in child.faces())
+        local_faces.update((face, index) for index,face in enumerate(child.faces()))
+        edge_owners.update((edge,(key,index)) for index,edge in enumerate(child.edges()))
     faces = []
     ranges = []
     cursor = 0
@@ -713,9 +996,36 @@ def _write_topology_sidecar(shape, stem: str, counts=None) -> None:
             count = 0
         ranges.append({"id": i, "start": cursor, "count": count})
         cursor += count
-        faces.append({"id": i, "type": ftype, "normal": nrm, "area": round(area, 4), "centroid": [round(x, 4) for x in ctr]})
+        faces.append({"id": i, "body": owners.get(face, "@main"), "localIndex": local_faces.get(face,i), "type": ftype, "normal": nrm, "area": round(area, 4), "centroid": [round(x, 4) for x in ctr]})
+    edges = []
+    try:
+        edge_list = shape.edges()
+    except Exception:
+        edge_list = []
+    for i, edge in enumerate(edge_list):
+        try:
+            geom = edge.geom_type
+            etype = geom.name if hasattr(geom, "name") else type(geom).__name__
+        except Exception:
+            etype = "Unknown"
+        from OCP.BRepAdaptor import BRepAdaptor_Curve
+        from OCP.GCPnts import GCPnts_QuasiUniformDeflection
+        curve = BRepAdaptor_Curve(edge.wrapped)
+        sampler = GCPnts_QuasiUniformDeflection(curve, 0.01)
+        if not sampler.IsDone():
+            raise ValueError("边离散失败，无法可靠选择")
+        points = [[float(p.X()),float(p.Y()),float(p.Z())]
+                  for p in (sampler.Value(j) for j in range(1,sampler.NbPoints()+1))]
+        try:
+            length = float(edge.length)
+        except Exception:
+            length = 0.0
+        record = {"id": i, "body": edge_owners.get(edge,("@main",i))[0], "localIndex": edge_owners.get(edge,("@main",i))[1], "type": etype, "length": round(length, 4), "points": points}
+        if etype == "CIRCLE":
+            record["radius"] = round(float(edge.radius), 6)
+        edges.append(record)
     (MODELS / f"{stem}.topology.json").write_text(
-        _json.dumps({"name": stem, "faces": faces, "ranges": ranges, "triangleCount": cursor}, ensure_ascii=False, indent=2) + "\n",
+        _json.dumps({"name": stem, "facts": _shape_facts(shape), "faces": faces, "edges": edges, "ranges": ranges, "triangleCount": cursor}, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
     )
 
@@ -1072,6 +1382,12 @@ def main(argv: list[str] | None = None) -> int:
     p_adv = sub.add_parser("advice")
     p_adv.add_argument("script")
 
+    p_model = sub.add_parser("model")
+    p_model.add_argument("--action", required=True)
+    p_model.add_argument("--name", required=True)
+    p_model.add_argument("--json", default="")
+    p_model.add_argument("--json-stdin", action="store_true")
+
     args = parser.parse_args(argv)
     if args.cmd == "worker":
         return cmd_worker()
@@ -1119,6 +1435,14 @@ def main(argv: list[str] | None = None) -> int:
             result = cmd_similarity(args.script, args.ref or None)
         elif args.cmd == "advice":
             result = cmd_advice(args.script)
+        elif args.cmd == "model":
+            payload = {}
+            if args.json or args.json_stdin:
+                raw = _read_json_arg(args.json, args.json_stdin)
+                if not isinstance(raw, dict):
+                    raise ValueError("model JSON must be an object")
+                payload = raw
+            result = cmd_model(args.action, args.name, payload)
         else:
             result = cmd_preview(args.script)
     except Exception as exc:

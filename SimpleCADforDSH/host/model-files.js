@@ -26,6 +26,7 @@ export function isPreviewable3d(filePath) {
 }
 
 export function stemFromFile(fileName) {
+  if (fileName.endsWith('.sketch.json')) return fileName.slice(0,-12)
   if (fileName.endsWith('.step.py')) return fileName.slice(0, -'.step.py'.length)
   if (!/\.(?:ir\.json|brief\.json|glb|step|stp|stl)$/i.test(fileName)) return ''
   return fileName.replace(/\.(ir|brief)\.json$/i, '').replace(/\.(glb|step|stp|stl)$/i, '')
@@ -94,7 +95,7 @@ export function buildWorkspace3dTree(root) {
         walk(join(dir, entry.name), rel)
       } else {
         const ext = extname(entry.name).toLowerCase()
-        if (ext !== '.glb' && ext !== '.step' && ext !== '.stp') continue
+        if (ext !== '.glb' && ext !== '.step' && ext !== '.stp' && !entry.name.endsWith('.sketch.json')) continue
         if (/^__/.test(entry.name)) continue
         const stem = stemFromFile(entry.name)
         if (!stem) continue

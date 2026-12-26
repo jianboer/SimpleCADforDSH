@@ -1,6 +1,10 @@
+import { displacement, renderProperties } from './measure.js'
+import { bodyPreview } from './body-preview.js'
 import { createNavigation } from './navigation.js'
 import { createWorldAxes } from './world-axes.js'
 import { CAD_LOOK, isDefaultGlbMaterial } from './appearance.js'
+import { operandFields, availableBodies, FEATURE_LABELS, FEATURE_FIELDS, defaultFeatureParams, formParams, editorParams, featureSummary, normalizeEdges } from './features.js'
+import { nearestEdge } from './selection.js'
 import { fitDistance, triangleArea, faceKeyFromTriangle } from './geometry.js'
 import { PARAM_ORDER, PARAM_LABELS, normalizeCatalog, dimensionRows } from './catalog.js'
 import * as THREE from 'three'
@@ -16,6 +20,7 @@ const FEATURES = {
 const query = new URLSearchParams(location.search)
 const darkTheme = document.documentElement.dataset.theme === 'dark'
 const look = darkTheme ? CAD_LOOK.dark : CAD_LOOK.light
+const wireColor = darkTheme ? 0xd8d8d8 : look.edge
 const base = location.pathname.startsWith('/simplecadfordsh') ? '/simplecadfordsh' : ''
 if (query.get('bare') === '1') {
   // Move the edit inspector out of the hidden sheet into a floating card in the viewport.
@@ -92,6 +97,13 @@ const dims = document.getElementById('dims')
 const paramList = document.getElementById('param-list')
 const artifactsEl = document.getElementById('artifacts')
 const batchFieldsEl = document.getElementById('batch-fields')
+const featureFormEl = document.getElementById('feature-form')
+const featureErrorEl = document.getElementById('feature-error')
+const featureToolsEl = document.getElementById('feature-tools')
+const booleanMenuButton = document.getElementById('boolean-menu-button')
+const booleanMenu = document.getElementById('boolean-menu')
+const undoBtn = document.getElementById('undo')
+const redoBtn = document.getElementById('redo')
 
 let savedParams = {}
 let allParams = {}
@@ -107,11 +119,155 @@ let triToFace = null
 let meshTriangleOffset = null
 let edgeLineSegments = []
 let showEdges = false
+let outlined = false
+let distanceStart, distanceLine
+
+function clearDistance() {
+  distanceStart = null
+  if (!distanceLine) return
+  distanceLine.removeFromParent()
+  distanceLine.geometry.dispose()
+  distanceLine.material.dispose()
+  distanceLine = null
+}
+
+function measureVertex(point) {
+  if (!distanceStart) {
+    clearDistance()
+    distanceStart = point
+    setStatus('请选择第二个顶点','')
+    return
+  }
+  const {distance,delta} = displacement(distanceStart,point)
+  const points = [distanceStart,point].map(p=>modelRoot.localToWorld(new THREE.Vector3(...p)))
+  distanceLine = new THREE.Line(new THREE.BufferGeometry().setFromPoints(points),
+    new THREE.LineBasicMaterial({color:0x649cff,transparent:true,depthTest:false}))
+  distanceLine.renderOrder = 1001
+  scene.add(distanceLine)
+  distanceStart = null
+  setStatus('距离 '+distance.toFixed(3)+' mm　ΔXYZ ('+delta.map(v=>v.toFixed(3)).join(', ')+') mm','')
+}
+let pickMode = 'face'
+let vertexMarker, pinnedVertex
+let selectedBody = null
+let bodyOverlay, bodyHover
+
+function clearBodyHover(){
+  if(bodyHover){
+    bodyHover.removeFromParent()
+    bodyHover.children[0]?.material.dispose()
+    bodyHover=null
+  }
+  delete view.dataset.hoverBody
+}
+
+function makeBodyOverlay(key,opacity){
+  const group=new THREE.Group()
+  const material=new THREE.MeshBasicMaterial({
+    color:0x609aff,transparent:true,opacity,side:THREE.DoubleSide,
+    polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1,depthWrite:false
+  })
+  for(const face of faceClusters){
+    if((faceTopology?.faces?.[face.id]?.body||'@main')!==key||!face.geometry)continue
+    const mesh=new THREE.Mesh(face.geometry,material)
+    mesh.raycast=()=>{}
+    group.add(mesh)
+  }
+  group.renderOrder=10
+  scene.add(group)
+  return group
+}
+
+function showBody(key) {
+  if (bodyOverlay) {
+    bodyOverlay.removeFromParent()
+    bodyOverlay.children[0]?.material.dispose()
+    bodyOverlay = null
+  }
+  selectedBody = key
+  clearBodyHover()
+  if(key)view.dataset.selectedBody=key
+  else delete view.dataset.selectedBody
+  if (!key || !scene) return
+  bodyOverlay=makeBodyOverlay(key,.32)
+
+}
+
+function setPickMode(mode) {
+  pickMode = mode
+  showBody(null)
+  clearDistance()
+  clearSelect()
+  if (mode==='distance') setStatus('请选择第一个顶点','')
+  hoverEdgeId = null
+  selectedEdges.clear()
+  pinnedVertex = null
+  if (vertexMarker) vertexMarker.visible = false
+  document.querySelectorAll('[data-pick]').forEach(btn=>{
+    btn.dataset.active = String(btn.dataset.pick === mode)
+  })
+  updateEdgeHighlight()
+}
+
+function pickVertex(x,y) {
+  if (!modelRoot || !renderer) return null
+  const rect = renderer.domElement.getBoundingClientRect()
+  let best = null, distance = 12
+  for (const edge of faceTopology?.edges || []) {
+    const points = edge.points
+    if (!points?.length) continue
+    for (const point of [points[0],points.at(-1)]) {
+      const screen = projectPoint(point,rect)
+      if (!screen) continue
+      const d = Math.hypot(x-screen[0],y-screen[1])
+      if (d < distance) { best = point; distance = d }
+    }
+  }
+  if (!vertexMarker) {
+    vertexMarker = new THREE.Points(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3()]),
+      new THREE.PointsMaterial({size:9,sizeAttenuation:false,depthTest:false,color:0x609aff}))
+    vertexMarker.renderOrder = 1000
+    scene.add(vertexMarker)
+  }
+  vertexMarker.visible = Boolean(best)
+  if (best) modelRoot.localToWorld(vertexMarker.position.fromArray(best))
+  return best
+}
 let showGrid = false
 let envelope = null
 let faceTopology = null
 let facePickGroup = null
+let documentRevision
+let featureModel = null
+let hasFeatureModel = false
+let canUndo = false
+let canRedo = false
+let activeFeature = null
+let selectedEdges = new Set()
+let edgeHighlight = null
+let hoverEdgeId = null
+let featureAbort = null
+let featureBusy = false
 let camera, controls, renderer, scene
+const ortho = new THREE.OrthographicCamera()
+let orthographic = false
+// OrbitControls keeps the camera pose. Match the frustum at the orbit target
+// so toggling projection preserves the working scale, pan and view direction.
+function projectionCamera() {
+  if (!orthographic) return camera
+  const half = camera.position.distanceTo(controls.target)*Math.tan(camera.fov*Math.PI/360)/camera.zoom
+  ortho.position.copy(camera.position)
+  ortho.quaternion.copy(camera.quaternion)
+  ortho.top=half
+  ortho.bottom=-half
+  ortho.right=half*camera.aspect
+  ortho.left=-ortho.right
+  ortho.near=camera.near
+  ortho.far=camera.far
+  ortho.updateProjectionMatrix()
+  ortho.updateMatrixWorld()
+  return ortho
+}
 let partCenter = new THREE.Vector3()
 let viewDistance = 100
 let loadingToken = 0
@@ -193,7 +349,7 @@ function renderFileTree() {
 function syncChrome() {
   crumbName.textContent = name || '—'
   dims.textContent = dimText()
-  document.getElementById('drawing-label').textContent = [name, dimText()].filter(t => t && t !== '—').join('   /   ')
+  document.getElementById('drawing-label').textContent = document.body.classList.contains('embed') ? '' : name
   document.title = 'SimpleCADforDSH · ' + (name || '—')
   if (partsSelect && partsSelect.value !== name) partsSelect.value = name
   renderFileTree()
@@ -212,6 +368,7 @@ async function fetchTree() {
   return Array.isArray(data.tree) ? data.tree : []
 }
 function renderParamList() {
+  paramList.closest('details').hidden=false
   paramList.innerHTML = dimensionRows(allParams).map(({ feature, label, value }) =>
     `<button type="button" class="param-row" data-active="${featureSel === feature}" data-feature="${feature}"><span class="param-label">${label}</span><span class="param-value">${value}</span></button>`
   ).join('')
@@ -242,7 +399,7 @@ async function renderIssues() {
   const box = document.getElementById('issues')
   const badge = document.getElementById('issues-badge')
   if (!box) return
-  const checkNames = { overall_dimension: '外形尺寸', single_body: '单一实体', watertight: '实体闭合' }
+  const checkNames = { overall_dimension: '外形尺寸', single_body: '单一实体', body_count:'实体数量', watertight: '实体闭合' }
   const qa = await fetchJson(base + '/models/' + name + '.qa.json')
   const items = []
   let issues = 0
@@ -280,12 +437,62 @@ async function renderIssues() {
   }
 }
 
+function renderBodies() {
+  const panel = document.getElementById('body-list')
+  const bodies = availableBodies(featureModel)
+  panel.hidden = !bodies.length
+  if (panel.hidden) return
+  panel.querySelector('summary').textContent = '实体 ('+(bodies.length+1)+')'
+  const rows = document.getElementById('body-rows')
+  rows.innerHTML = '<div class="body-row"><strong>主体</strong><span>基体</span></div>'
+  for (const [id,label] of bodies) {
+    const row = document.createElement('div')
+    row.className = 'body-row'
+    row.innerHTML = '<button type="button">'+esc(label)+'</button><button type="button">移动</button><button type="button">布尔…</button>'
+    row.firstElementChild.onclick = ()=>{
+      const feature=featureModel.find(f=>f.id===id.split(':')[0])
+      if(feature)openFeatureForm(feature.type,feature)
+    }
+    row.children[1].onclick = ()=>openFeatureForm('move',null,{target:id})
+    row.lastElementChild.onclick = ()=>openFeatureForm('boolean',null,{tool:id})
+    rows.append(row)
+  }
+}
+
+const featureIcons = {
+  sketch:'M3 12l9-9 3 3-9 9H3zM10 5l3 3M2 3h5M2 6v3',
+  pad:'M2 6l7-4 7 4-7 4zM2 6v7l7 4 7-4V6M9 10v7',
+  move:'M1 9h16M9 1v16M4 6L1 9l3 3m10-6 3 3-3 3M6 4l3-3 3 3M6 14l3 3 3-3',
+  fillet:'M2 16V9a7 7 0 0 1 7-7h7M5 16V9a4 4 0 0 1 4-4h7',
+  chamfer:'M2 16V9l7-7h7M5 16v-6l5-5h6',
+  mirror:'M9 1v16M2 4l4 4v6H2zM16 4l-4 4v6h4z',
+  rotate:'M3 7a6 6 0 1 1 0 5M2 3v5h5',
+  hole:'M16 9a7 7 0 1 1-14 0 7 7 0 1 1 14 0M12 9a3 3 0 1 1-6 0 3 3 0 1 1 6 0',
+  boolean:'M2 2h9v9H2zM7 7h9v9H7z',
+  linear:'M2 3h5v5H2zM11 3h5v5h-5zM2 11h5v5H2zM11 11h5v5h-5z'
+}
+
 async function renderTree() {
+  renderBodies()
   const box = document.getElementById('tree')
   if (!box) return
+  if (featureModel && featureModel.length) {
+    document.querySelector('#feature-tree summary').textContent='特征树 ('+featureModel.length+')'
+    const html = featureModel.map((feature) => {
+        const active = activeFeature?.id === feature.id ? ' tree-active' : ''
+        const label = feature.name || FEATURE_LABELS[feature.type] || feature.type
+        const summary = featureSummary(feature)
+        return `<button type="button" class="tree-item tree-leaf feature-leaf${active}" data-feature-id="${esc(feature.id)}" title="${esc(label+' · '+summary)}">`
+          + `<svg width="15" height="15" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="${featureIcons[feature.type]||featureIcons.pad}"/></svg>`
+          + `<span class="feature-type">${esc(label)}</span><span class="feature-meta">${esc(summary)}</span></button>`
+      }).join('')
+    box.innerHTML = html
+    return
+  }
+  document.querySelector('#feature-tree summary').textContent='几何拓扑'
+  const ir = await fetchJson(base + '/models/' + name + '.ir.json')
   let html = ''
   const faces = (faceTopology && Array.isArray(faceTopology.faces) && faceTopology.faces.length) ? faceTopology.faces : []
-  const ir = await fetchJson(base + '/models/' + name + '.ir.json')
   // cad-viewer-style entity tree: part name (root) -> its B-rep faces (#id · type),
   // clicking a face row selects + highlights that face.
   html += `<div class="tree-item tree-root">${esc(name || ir?.name || '零件')}${faces.length ? ` <span class="tree-count">${faces.length} 面</span>` : ''}</div>`
@@ -329,6 +536,383 @@ async function renderAdvice() {
   box.innerHTML = head + sug.map((s) => `<div class="advice-item">• ${esc(s)}</div>`).join('')
 }
 
+function featureLabel(feature) {
+  return FEATURE_LABELS[feature?.type] || feature?.type || ''
+}
+
+function syncFeatureControls() {
+  if (undoBtn) undoBtn.disabled = featureBusy || !canUndo
+  if (redoBtn) redoBtn.disabled = featureBusy || !canRedo
+  if (booleanMenuButton) booleanMenuButton.disabled = featureBusy || !hasFeatureModel
+  if (featureBusy || !hasFeatureModel) closeBooleanMenu()
+  if (featureToolsEl) {
+    for (const button of featureToolsEl.querySelectorAll('[data-add-feature]')) {
+      button.disabled = featureBusy || !hasFeatureModel
+    }
+  }
+  postFeatureState()
+}
+
+function postFeatureState() {
+  if (window.parent === window) return
+  try {
+    window.parent.postMessage({
+      type: 'simplecad:feature-state', name,
+      hasModel: hasFeatureModel,
+      canUndo,
+      canRedo,
+      busy: featureBusy,
+    }, location.origin)
+  } catch {}
+}
+
+function closeBooleanMenu() {
+  if (!booleanMenu || !booleanMenuButton) return
+  booleanMenu.hidden = true
+  booleanMenuButton.setAttribute('aria-expanded', 'false')
+}
+
+function toggleBooleanMenu() {
+  if (!booleanMenu || !booleanMenuButton || booleanMenuButton.disabled) return
+  const open = booleanMenu.hidden
+  booleanMenu.hidden = !open
+  booleanMenuButton.setAttribute('aria-expanded', String(open))
+}
+
+function showFeatureError(message) {
+  if (!featureErrorEl) return
+  featureErrorEl.hidden = !message
+  featureErrorEl.textContent = message || ''
+}
+
+function featureFormState() {
+  const state = activeFeature?.type === 'primitive' ? {shape: activeFeature.form.shape} : {}
+  if(activeFeature?.form.profile_ref)Object.assign(state,{profile_ref:activeFeature.form.profile_ref})
+  if(activeFeature?.form.sketched) Object.assign(state,activeFeature.form)
+  if(activeFeature?.form.shape==='polygon')Object.assign(state,{shape:'polygon',vertices:activeFeature.form.vertices})
+  if (!featureFormEl) return state
+  for (const input of featureFormEl.querySelectorAll('[data-field]')) {
+    const key = input.dataset.field
+    if (input.type === 'checkbox') state[key] = input.checked
+    else if (input.type === 'number') state[key] = input.value === '' ? '' : Number(input.dataset.raw ?? input.value)
+    else state[key] = input.value
+  }
+  if (activeFeature && (activeFeature.type === 'fillet' || activeFeature.type === 'chamfer')) {
+    state.edges = normalizeEdges(state.edges)
+  }
+  return state
+}
+
+let previewBody
+function updateBodyPreview() {
+  if (previewBody) {
+    previewBody.removeFromParent()
+    previewBody.traverse(obj=>{ obj.geometry.dispose(); obj.material.dispose() })
+    previewBody = null
+  }
+  if (!scene || !activeFeature) return
+  const {type,form} = activeFeature
+  const modified = featureModel?.some(f=>f.params?.target===form.tool)
+  const params = type==='body' ? form : type==='boolean' && form.tool && !modified
+    ? featureModel?.find(f=>f.id===form.tool)?.params : null
+  if (!params || params.profile_ref || params.sketched || Object.values(params).includes('')) return
+  previewBody = bodyPreview(params)
+  scene.add(previewBody)
+}
+
+function renderFeatureForm() {
+  updateBodyPreview()
+  if (!featureFormEl) return
+  showFeatureError('')
+  document.querySelector('[data-panel=design]').textContent=activeFeature?'任务':'模型'
+  if (!activeFeature || !activeFeature.type) {
+    featureFormEl.innerHTML = `<div class="info-empty">${hasFeatureModel ? '选择特征，或从上方新建特征。' : '该零件不是特征模型，无法编辑特征树。'}</div>`
+    updateEdgeHighlight()
+    return
+  }
+  const { type, id, form } = activeFeature
+  let fields = FEATURE_FIELDS[type].filter(field => !field.when || field.when(form))
+  fields = operandFields(featureModel,type,id,form,fields)
+  const rows = fields.map((field) => {
+    const value = form[field.key]
+    const inputId = `feature-${field.key}`
+    if (field.type === 'select') {
+      const options = field.options.map(([val, label]) =>
+        `<option value="${esc(val)}" ${String(value) === val ? 'selected' : ''}>${esc(label)}</option>`).join('')
+      return `<label for="${inputId}">${esc(field.label)}<select id="${inputId}" data-field="${esc(field.key)}">${options}</select></label>`
+    }
+    if (field.type === 'checkbox') {
+      return `<label class="feature-check"><input id="${inputId}" type="checkbox" data-field="${esc(field.key)}" ${value ? 'checked' : ''}>${esc(field.label)}</label>`
+    }
+    if (field.type === 'edges') {
+      const list = Array.isArray(value) ? value : []
+      return `<label for="${inputId}">${esc(field.label)}<input id="${inputId}" type="text" data-field="edges" value="${esc(list.join(', '))}" placeholder="点选边或输入编号"></label>`
+        + '<small class="feature-hint">在三维视图中点选边加入列表</small>'
+    }
+    const raw = value == null ? '' : String(value)
+    const shown = raw === '' ? '' : String(Number(Number(raw).toFixed(4)) || Number(raw))
+    return `<label for="${inputId}">${esc(field.label)}<input id="${inputId}" type="number" step="any" required data-field="${esc(field.key)}" data-raw="${esc(raw)}" title="${esc(raw)}" value="${esc(shown)}"></label>`
+  }).join('')
+  const title = type === 'boolean' ? '布尔运算' : type === 'body' ? (id?'编辑实体':'添加实体')+' · mm' : `${id ? '编辑' : '新建'}${featureLabel(activeFeature)}`
+  featureFormEl.innerHTML = `<form id="feature-editor" class="feature-form">`
+    + `<div class="feature-form-title">${esc(title)}</div>`
+    + (type==='body' ? `<label>名称<input id="body-name" type="text" maxlength="48" placeholder="自动命名" value="${esc(activeFeature.name)}"></label>` : '')
+    + (activeFeature.pickStep ? '<small class="feature-hint">'+(activeFeature.pickStep==='target'?'点选目标实体':'点选工具实体')+'</small>' : '')
+    + rows
+    + `<div class="row feature-actions"><button type="submit" class="primary">${id ? '更新' : '添加'}</button>`
+    + (id ? '<button type="button" class="ghost" data-feature-action="remove">删除</button>' : '')
+    + '<button type="button" class="ghost" data-feature-action="cancel">取消</button></div></form>'
+  updateEdgeHighlight()
+}
+
+function openFeatureForm(type, feature = null, defaults = {}) {
+  if (featureBusy) return
+  if (feature) {
+    const form = formParams(feature.type, feature.params || {})
+    if (type === 'boolean') form.tool ??= ''
+    activeFeature = { type: feature.type, id: feature.id, name:feature.name, form }
+    selectedEdges = new Set(Array.isArray(form.edges) ? form.edges : [])
+  } else {
+    const base = { ...defaultFeatureParams(type), ...defaults }
+    if(type==='shell'){
+      if(pickMode!=='face')setPickMode('face')
+      if(selected!=null && (faceTopology?.faces?.[selected]?.body||'@main')===(base.target||'@main'))base.face=selected
+    }
+    if (selectedBody && ['move','rotate','scale','mirror','boolean','linear','polar','fillet','chamfer','shell'].includes(type) && !defaults.tool) {
+      base.target ??= selectedBody==='@main' ? '' : selectedBody
+    }
+    if(type==='boolean' && !defaults.tool && availableBodies(featureModel).length){
+      const preselected=selectedBody
+      setPickMode('body')
+      base.tool=''
+      activeFeature={type,form:formParams(type,base),pickStep:preselected?'tool':'target'}
+    }
+    if(!activeFeature || activeFeature.type!==type || !activeFeature.pickStep)
+      activeFeature = { type, form: formParams(type, base) }
+    const useEdges = type === 'fillet' || type === 'chamfer'
+    if (!useEdges || pickMode !== 'edge') selectedEdges.clear()
+    if (useEdges) activeFeature.form.edges = [...selectedEdges]
+  }
+  if (edgePickMode() && pickMode !== 'edge') {
+    const edges = new Set(selectedEdges)
+    setPickMode('edge')
+    selectedEdges = edges
+  }
+  hoverEdgeId = null
+  showPanel('design')
+  sheetEl.scrollTop=0
+  featureFormEl.closest('details').open = true
+  renderFeatureForm()
+  featureFormEl.scrollIntoView({block:'nearest'})
+  renderTree()
+  setStatus(feature ? `编辑${featureLabel(feature)}` : `新建${FEATURE_LABELS[type] || type}`, '')
+}
+
+function edgePickMode() {
+  return Boolean(activeFeature && (activeFeature.type === 'fillet' || activeFeature.type === 'chamfer'))
+}
+
+function updateEdgeHighlight() {
+  if (!scene) return
+  if (!edgeHighlight) {
+    edgeHighlight = new THREE.Group()
+    edgeHighlight.name = 'edge-highlight'
+    scene.add(edgeHighlight)
+  }
+  for (const child of [...edgeHighlight.children]) {
+    edgeHighlight.remove(child)
+    child.geometry?.dispose?.()
+    child.material?.dispose?.()
+  }
+  if (!modelRoot || !faceTopology || !Array.isArray(faceTopology.edges)) return
+  modelRoot.updateMatrixWorld(true)
+  for (const edge of faceTopology.edges) {
+    const id = edge.id
+    const isSelected = selectedEdges.has(id)
+    const isHover = hoverEdgeId === id && !isSelected
+    if (!isSelected && !isHover) continue
+    const points = (edge.points || [])
+      .map((point) => modelRoot.localToWorld(new THREE.Vector3(point[0], point[1], point[2])))
+    if (points.length < 2) continue
+    const line = new THREE.Line(
+      new THREE.BufferGeometry().setFromPoints(points),
+      new THREE.LineBasicMaterial({ color: isSelected ? 0xf59e0b : 0x60a5fa, depthTest: false, transparent: true, opacity: 0.95 }),
+    )
+    line.renderOrder = 999
+    line.raycast = () => {}
+    edgeHighlight.add(line)
+  }
+}
+
+function projectPoint(point, rect) {
+  if (!modelRoot || !camera) return null
+  const vector = new THREE.Vector3(point[0], point[1], point[2])
+  modelRoot.localToWorld(vector)
+  vector.project(orthographic ? ortho : camera)
+  if (vector.z > 1) return null
+  return [rect.left + ((vector.x + 1) / 2) * rect.width, rect.top + ((1 - vector.y) / 2) * rect.height]
+}
+
+function pickEdgeAt(clientX, clientY) {
+  if (!modelRoot || !camera || !renderer || !faceTopology || !Array.isArray(faceTopology.edges)) return null
+  const rect = renderer.domElement.getBoundingClientRect()
+  return nearestEdge(faceTopology.edges, (point) => projectPoint(point, rect), clientX, clientY, 12)
+}
+
+function toggleSelectedEdge(edgeId) {
+  if(edgePickMode()){
+    const edge=faceTopology.edges.find(e=>e.id===edgeId)
+    const owner=activeFeature.form.target||'@main'
+    if(edge?.body && edge.body!==owner){
+      showFeatureError('请选择目标实体上的边，或先切换目标实体')
+      return
+    }
+  }
+  if (selectedEdges.has(edgeId)) selectedEdges.delete(edgeId)
+  else selectedEdges.add(edgeId)
+  if (edgePickMode()) activeFeature.form = { ...(activeFeature.form || {}), edges: [...selectedEdges].sort((a, b) => a - b) }
+  if (edgePickMode()) renderFeatureForm()
+  else updateEdgeHighlight()
+  const edges = (faceTopology?.edges||[]).filter(e=>selectedEdges.has(e.id))
+  const length = edges.reduce((sum,e)=>sum+e.length,0)
+  const radius = edges.length===1 && edges[0].radius
+  const size = radius ? '　R '+radius+'　Ø '+(radius*2)+' mm' : ''
+  setStatus(edges.length ? `已选 ${edges.length} 条边　总长 ${length.toFixed(3)} mm${size}` : '未选边','')
+}
+
+async function postModel(path, body) {
+  if(path.startsWith('/model/') && documentRevision!==undefined)body={...body,revision:documentRevision}
+  const controller = new AbortController()
+  featureAbort = controller
+  const started = Date.now()
+  const progress = () => setStatus(`正在处理特征… ${Math.round((Date.now() - started) / 1000)}s（按 Esc 取消）`, '')
+  progress()
+  const timer = setInterval(progress, 1000)
+  try {
+    const res = await fetch(base + path, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      signal: controller.signal,
+      body: JSON.stringify(body),
+    })
+    const data = await res.json()
+    if (!res.ok || data.ok === false) throw new Error(data.error || '操作失败')
+    return data
+  } finally {
+    clearInterval(timer)
+    if (featureAbort === controller) featureAbort = null
+  }
+}
+
+async function refreshAfterModelChange(data) {
+  if (data && data.updatedAt) lastStamp = Number(data.updatedAt) || lastStamp
+  const token = ++loadingToken
+  await loadParams(token)
+  if (token !== loadingToken) return
+  await loadGlb(token, undefined, true)
+  if (token !== loadingToken) return
+  renderFaceInfo()
+  syncChrome()
+}
+
+async function submitFeatureForm() {
+  if (!activeFeature || featureBusy) return
+  if(activeFeature.pickStep){showFeatureError('请先完成目标和工具实体的点选');return}
+  const form = featureFormState()
+  const type = activeFeature.type
+  const feature = { type, params: editorParams(type, form) }
+  if(!activeFeature.id && ['fillet','chamfer'].includes(type)){
+    const owner=form.target||'@main'
+    const edges=normalizeEdges(form.edges).map(id=>faceTopology?.edges?.find(e=>e.id===id))
+    if(edges.some(edge=>!edge||(edge.body||'@main')!==owner)){
+      showFeatureError('所选边不属于目标实体，请重新选择');return
+    }
+    feature.params.edges=edges.map(edge=>edge.localIndex??edge.id)
+  }
+  if(!activeFeature.id && type==='shell'){
+    const face=faceTopology?.faces?.find(f=>f.id===Number(form.face))
+    if(!face||(face.body||'@main')!==(form.target||'@main')){
+      showFeatureError('请选择目标实体上的开口面');return
+    }
+    feature.params.face=face.localIndex??face.id
+  }
+  if (type==='body') feature.name = activeFeature.name?.trim() || ''
+  if (activeFeature.id) feature.id = activeFeature.id
+  const action = activeFeature.id ? 'update' : 'add'
+  featureBusy = true
+  syncFeatureControls()
+  showFeatureError('')
+  let failure = ''
+  try {
+    const data = await postModel('/model/feature', { name, action, feature, feature_id: activeFeature.id })
+    activeFeature = null
+    selectedEdges.clear()
+    hoverEdgeId = null
+    await refreshAfterModelChange(data)
+    setStatus(action === 'update' ? '特征已更新' : '特征已添加', 'ok')
+  } catch (err) {
+    if (err?.name === 'AbortError') setStatus('已取消特征操作', '')
+    else { failure = err.message || String(err); setStatus(failure, 'error') }
+  } finally {
+    featureBusy = false
+    syncFeatureControls()
+    renderFeatureForm()
+    if (failure) showFeatureError(failure)
+    renderTree()
+  }
+}
+
+async function removeActiveFeature() {
+  if (!activeFeature?.id || featureBusy) return
+  if (!confirm(`删除特征「${featureLabel(activeFeature)}」？可使用撤销恢复。`)) return
+  featureBusy = true
+  syncFeatureControls()
+  let failure = ''
+  try {
+    const data = await postModel('/model/feature', { name, action: 'remove', feature_id: activeFeature.id })
+    activeFeature = null
+    selectedEdges.clear()
+    hoverEdgeId = null
+    await refreshAfterModelChange(data)
+    setStatus('特征已删除', 'ok')
+  } catch (err) {
+    if (err?.name === 'AbortError') setStatus('已取消删除', '')
+    else { failure = err.message || String(err); setStatus(failure, 'error') }
+  } finally {
+    featureBusy = false
+    syncFeatureControls()
+    renderFeatureForm()
+    if (failure) showFeatureError(failure)
+    renderTree()
+  }
+}
+
+async function historyAction(action) {
+  if (featureBusy || !hasFeatureModel) return
+  if (action!=='recompute' && (action === 'undo' ? !canUndo : !canRedo)) return
+  featureBusy = true
+  syncFeatureControls()
+  let failure = ''
+  setStatus(action==='recompute'?'正在重新计算…':action === 'undo' ? '正在撤销…' : '正在重做…', '')
+  try {
+    const data = await postModel('/model/' + action, { name })
+    activeFeature = null
+    selectedEdges.clear()
+    hoverEdgeId = null
+    await refreshAfterModelChange(data)
+    setStatus(action==='recompute'?'模型已重新计算':action === 'undo' ? '已撤销' : '已重做', 'ok')
+  } catch (err) {
+    if (err?.name === 'AbortError') setStatus('已取消操作', '')
+    else { failure = err.message || String(err); setStatus(failure, 'error') }
+  } finally {
+    featureBusy = false
+    syncFeatureControls()
+    renderFeatureForm()
+    if (failure) showFeatureError(failure)
+    renderTree()
+  }
+}
+
 async function resolveInitialPart() {
   const [catalog, latestRes] = await Promise.all([
     fetchCatalog(),
@@ -337,6 +921,7 @@ async function resolveInitialPart() {
   partsCatalog = normalizeCatalog(catalog).parts
   const names = normalizeCatalog(catalog).names
   const latest = latestRes.ok ? await latestRes.json() : {}
+  if(query.get('blank')==='1') return {name:'',stamp:Number(latest.updatedAt)||0}
   const urlName = query.get('name') || ''
   if (urlName && names.includes(urlName)) {
     return { name: urlName, stamp: Number(latest.updatedAt) || 0 }
@@ -344,12 +929,9 @@ async function resolveInitialPart() {
   if (latest.name && names.includes(latest.name)) {
     return { name: latest.name, stamp: Number(latest.updatedAt) || 0 }
   }
-  for (let i = names.length - 1; i >= 0; i -= 1) {
-    const row = partsCatalog.find((item) => item.name === names[i])
-    if (row && (row.hasGlb || row.hasScript || row.hasStep)) {
-      return { name: names[i], stamp: 0 }
-    }
-  }
+  const ready = partsCatalog.filter((row) => row.hasGlb || row.hasScript || row.hasStep)
+  const preferred = ready.find((row) => row.hasScript) || ready[0]
+  if (preferred) return { name: preferred.name, stamp: 0 }
   return { name: urlName || names[0] || '', stamp: 0 }
 }
 
@@ -500,7 +1082,7 @@ function faceGeometry(faceId) {
 }
 
 function showFace(meshRef, faceId, color, opacity) {
-  if (meshRef) scene.remove(meshRef)
+  if (meshRef) { scene.remove(meshRef); meshRef.material.dispose() }
   if (faceId === null || faceId === undefined) return null
   const geom = faceGeometry(faceId)
   if (!geom) return null
@@ -552,10 +1134,10 @@ function renderFaceInfo() {
   box.innerHTML =
     '<div class="info-row"><span>面 #' + info.id + '</span><span class="info-val">' + info.axis + '</span></div>'
     + typeRow
-    + '<div class="info-row"><span>面积</span><span class="info-val">' + f(info.area) + ' mm²</span></div>'
+    + '<div class="info-row"><span>面积</span><span class="info-val">' + f(topo?.area ?? info.area) + ' mm²</span></div>'
     + '<details><summary>详细数据</summary>'
-    + '<div class="info-row"><span>法向</span><span class="info-val">(' + info.normal.map(f).join(', ') + ')</span></div>'
-    + '<div class="info-row"><span>质心</span><span class="info-val">(' + info.centroid.map(f).join(', ') + ')</span></div>'
+    + '<div class="info-row"><span>法向</span><span class="info-val">(' + (topo?.normal ?? info.normal).map(f).join(', ') + ')</span></div>'
+    + '<div class="info-row"><span>质心</span><span class="info-val">(' + (topo?.centroid ?? info.centroid).map(f).join(', ') + ')</span></div>'
     + '<div class="info-row"><span>三角形</span><span class="info-val">' + info.count + '</span></div></details>'
 }
 
@@ -568,7 +1150,14 @@ function selectFace(faceId) {
   highlight = showFace(highlight, faceId, 0x2563eb, 0.32)
   renderFaceInfo()
   renderTree()
-  selectFaceFeatureLink(faceId)
+  if(activeFeature?.type==='shell'){
+    if((faceTopology?.faces?.[faceId]?.body||'@main')!==(activeFeature.form.target||'@main')){
+      showFeatureError('请选择目标实体的开口面')
+      return
+    }
+    activeFeature.form.face=faceId
+    renderFeatureForm()
+  }else if(!activeFeature) selectFaceFeatureLink(faceId)
   setStatus('已选中面 #' + faceId, 'ok')
 }
 
@@ -652,16 +1241,33 @@ function selectFaceFeatureLink(faceId) {
 }
 
 function buildEdgeLines() {
-  for (const line of edgeLineSegments) { if (line.parent) line.parent.remove(line) }
+  for (const line of edgeLineSegments) {
+    line.removeFromParent()
+    line.geometry.dispose()
+    line.material.dispose()
+  }
   edgeLineSegments = []
   if (!modelRoot) return
+  const segments = []
+  for (const {points} of faceTopology?.edges || []) {
+    for (let i=1;i<points.length;i++) segments.push(...points[i-1],...points[i])
+  }
+  if (segments.length && !faceTopology.edges.some(e=>e.type !== 'LINE' && e.points.length === 5)) {
+    const geometry = new THREE.BufferGeometry()
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(segments,3))
+    const lines = new THREE.LineSegments(geometry,new THREE.LineBasicMaterial({color:wireColor}))
+    lines.raycast = () => {}
+    modelRoot.add(lines)
+    edgeLineSegments.push(lines)
+    return
+  }
   // Edges are parented under their source mesh so they inherit the model's
   // transform (scale/rotate) — no need to rebuild them on a param live-preview.
   modelRoot.traverse((obj) => {
     if (!obj.isMesh || !obj.geometry) return
     const edges = new THREE.LineSegments(
       new THREE.EdgesGeometry(obj.geometry, 30),
-      new THREE.LineBasicMaterial({ color: look.edge, transparent: true, opacity: 0.8 }),
+      new THREE.LineBasicMaterial({ color: wireColor, transparent: true, opacity: 0.8 }),
     )
     edges.visible = showEdges
     edges.raycast = () => {}
@@ -671,27 +1277,25 @@ function buildEdgeLines() {
 }
 
 function applyDisplayState() {
-  for (const line of edgeLineSegments) line.visible = showEdges
+  modelRoot?.traverse(obj=>{
+    if (obj.isMesh) obj.layers.set(showEdges ? 1 : 0)
+  })
+  for (const line of edgeLineSegments) {
+    line.visible = showEdges || outlined
+    line.material.color.set(outlined ? 0x272e36 : wireColor)
+  }
   if (gridHelper) gridHelper.visible = showGrid
 }
 
 function syncDisplayToggles() {
-  const edgeBtn = document.getElementById('toggle-edges')
-  const gridBtn = document.getElementById('toggle-grid')
-  if (edgeBtn) {
-    edgeBtn.dataset.active = String(showEdges)
-    const val = edgeBtn.querySelector('.param-value')
-    if (val) val.textContent = showEdges ? '开' : '关'
-  }
-  if (gridBtn) {
-    gridBtn.dataset.active = String(showGrid)
-    const val = gridBtn.querySelector('.param-value')
-    if (val) val.textContent = showGrid ? '开' : '关'
-  }
+  document.getElementById('render-style').value=showEdges?'wire':outlined?'edges':'solid'
+  document.getElementById('toggle-grid').dataset.active=String(showGrid)
+
 }
 
-function toggleEdges() {
-  showEdges = !showEdges
+function toggleEdges(wire,withOutline=false) {
+  outlined = withOutline
+  showEdges = wire
   applyDisplayState()
   syncDisplayToggles()
 }
@@ -727,7 +1331,7 @@ function pickAt(clientX, clientY) {
   const rect = renderer.domElement.getBoundingClientRect()
   pointer.x = ((clientX - rect.left) / rect.width) * 2 - 1
   pointer.y = -((clientY - rect.top) / rect.height) * 2 + 1
-  raycaster.setFromCamera(pointer, camera)
+  raycaster.setFromCamera(pointer, projectionCamera())
   const hits = raycaster.intersectObjects(facePickGroup.children, false)
   if (!hits.length) return null
   const fid = hits[0].object.userData.faceId
@@ -774,10 +1378,10 @@ function resetView() {
 function ensureScene() {
   if (scene) return
   scene = new THREE.Scene()
-  scene.background = new THREE.Color((darkTheme ? 0x171717 : 0xf5f5f5))
+  scene.background = null
   camera = new THREE.PerspectiveCamera(45, 1, 0.1, 5000)
-  renderer = new THREE.WebGLRenderer({ antialias: true })
-  renderer.setClearColor((darkTheme ? 0x171717 : 0xf5f5f5), 1)
+  renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true })
+  renderer.setClearColor(0, 0)
   view.insertBefore(renderer.domElement, status)
   renderer.domElement.style.touchAction = 'none'
   renderer.domElement.style.userSelect = 'none'
@@ -828,13 +1432,49 @@ function ensureScene() {
   let hoverRaf = 0
   let lastHoverX = 0
   let lastHoverY = 0
+  renderer.domElement.addEventListener('pointerleave',()=>{
+    clearBodyHover()
+    hoverMesh=showFace(hoverMesh,null)
+  })
   renderer.domElement.addEventListener('pointermove', (event) => {
     lastHoverX = event.clientX
     lastHoverY = event.clientY
     if (hoverRaf) return
     hoverRaf = requestAnimationFrame(() => {
       hoverRaf = 0
+      if (pickMode === 'vertex' || pickMode === 'distance') {
+        if (!pinnedVertex) pickVertex(lastHoverX,lastHoverY)
+        return
+      }
+      if (pickMode === 'edge') {
+        hoverMesh = showFace(hoverMesh, null)
+        const edgeId = pickEdgeAt(lastHoverX, lastHoverY)
+        if (edgeId !== hoverEdgeId) {
+          hoverEdgeId = edgeId
+          updateEdgeHighlight()
+        }
+        renderer.domElement.style.cursor = (edgeId !== null) ? 'pointer' : ''
+        return
+      }
+      if (hoverEdgeId !== null) {
+        hoverEdgeId = null
+        updateEdgeHighlight()
+      }
       const fid = pickAt(lastHoverX, lastHoverY)
+      if(pickMode==='body'){
+        hoverMesh=showFace(hoverMesh,null)
+        const key=fid===null?null:faceTopology?.faces?.[fid]?.body||'@main'
+        if(view.dataset.hoverBody!==key){
+          clearBodyHover()
+          if(key&&key!==selectedBody){
+            bodyHover=makeBodyOverlay(key,.16)
+            view.dataset.hoverBody=key
+          }
+        }
+        renderer.domElement.style.cursor=key?'pointer':''
+        return
+      }
+      clearBodyHover()
       hoverMesh = showFace(hoverMesh, fid !== null && fid !== selected ? fid : null, 0x60a5fa, 0.16)
       renderer.domElement.style.cursor = (fid !== null) ? 'pointer' : ''
     })
@@ -842,7 +1482,61 @@ function ensureScene() {
   renderer.domElement.addEventListener('pointerup', (event) => {
     if (Math.hypot(event.clientX - down.x, event.clientY - down.y) > 5) return
     if (Date.now() - down.at > 500) return
+    if (pickMode === 'distance') {
+      const point = pickVertex(event.clientX,event.clientY)
+      if (point) measureVertex(point)
+      return
+    }
+    if (pickMode === 'vertex') {
+      const point = pickVertex(event.clientX,event.clientY)
+      pinnedVertex = point
+      if (point) {
+        setStatus('顶点  ('+point.join(', ')+') mm','')
+        if (activeFeature?.type === 'hole') {
+          Object.assign(activeFeature.form,{x:point[0],y:point[1]})
+          renderFeatureForm()
+        }
+      }
+      return
+    }
+    if (pickMode === 'edge') {
+      const edgeId = pickEdgeAt(event.clientX, event.clientY)
+      if (edgeId !== null) {
+        toggleSelectedEdge(edgeId)
+      }
+      return
+    }
     const fid = pick(event)
+    if (pickMode === 'body') {
+      clearSelect()
+      const key = fid===null ? null : faceTopology?.faces?.[fid]?.body || '@main'
+      if(key && activeFeature?.type==='boolean' && activeFeature.pickStep){
+        const form=activeFeature.form
+        if(activeFeature.pickStep==='target'){
+          form.target=key==='@main'?'':key
+          activeFeature.pickStep='tool'
+        }else{
+          const target=form.target||'@main'
+          if(target===key){setStatus('工具与目标不能为同一实体','error');return}
+          form.tool=key
+          delete activeFeature.pickStep
+        }
+        showBody(key);renderFeatureForm()
+        return
+      }
+      showBody(key)
+      const label = key==='@main' ? '主体' : availableBodies(featureModel).find(([id])=>id===key)?.[1]
+      setStatus(key ? '已选 '+(label||key) : '未选实体','')
+      const target = featureFormEl.querySelector('[data-field="target"]')
+      if (target && key) {
+        const value = key==='@main' ? '' : key
+        if ([...target.options].some(option=>option.value===value)) {
+          target.value = value
+          target.dispatchEvent(new Event('change',{bubbles:true}))
+        }
+      }
+      return
+    }
     if (fid === null) { clearSelect(); return }
     selectFace(fid)
   })
@@ -850,7 +1544,7 @@ function ensureScene() {
   const worldAxes = createWorldAxes(view, THREE)
   function tick() {
     controls.update()
-    renderer.render(scene, camera)
+    renderer.render(scene, projectionCamera())
     updateNavigation()
     worldAxes.update(camera)
     requestAnimationFrame(tick)
@@ -891,22 +1585,34 @@ async function loadGlb(token, glbPath, keepView = false) {
   if (!keepView) resetView()
   selected = null
   featureSel = null
+  hoverEdgeId = null
   buildEdgeLines()
+  applyDisplayState()
   syncModelAndClusters()
   syncDisplayToggles()
+  updateEdgeHighlight()
   renderFaceInfo()
   return true
 }
 
 async function loadParams(token) {
   const row = partsCatalog.find(item => item.name === name)
-  const [data, topology] = await Promise.all([
+  const [data, topology, modelInfo] = await Promise.all([
     row?.hasStep && !row.hasScript && !row.hasIr
       ? {} : fetchJson(base + '/params?name=' + encodeURIComponent(name)),
     fetchJson(modelUrl(name + '.topology.json')),
+    fetchJson(base + '/model?name=' + encodeURIComponent(name)),
   ])
   if (token !== loadingToken) return
+  showBody(null)
   faceTopology = topology
+  renderProperties(topology?.facts)
+  clearDistance()
+  hasFeatureModel = Boolean(modelInfo?.editable ?? modelInfo?.hasModel)
+  documentRevision=modelInfo?.revision
+  featureModel = hasFeatureModel && Array.isArray(modelInfo.features) ? modelInfo.features : null
+  canUndo = Boolean(modelInfo?.canUndo)
+  canRedo = Boolean(modelInfo?.canRedo)
   allParams = data?.values || {}
   savedParams = {...allParams}
   if (allParams.length && allParams.width && allParams.height) {
@@ -914,6 +1620,9 @@ async function loadParams(token) {
   }
   renderParamList()
   renderArtifacts()
+  syncFeatureControls()
+  renderFeatureForm()
+  updateEdgeHighlight()
   syncChrome()
   await Promise.all([renderIssues(), renderTree(), renderMetadata(), renderAdvice()])
 }
@@ -930,6 +1639,14 @@ async function showPart(next, stamp) {
   url.searchParams.set('name', name)
   history.replaceState(null, '', url)
   clearSelect()
+  activeFeature = null
+  setPickMode("face")
+  featureModel = null
+  hasFeatureModel = false
+  canUndo = false
+  canRedo = false
+  syncFeatureControls()
+  renderFeatureForm()
   syncChrome()
   setLoading('加载中…')
   setStatus(`打开 ${name}`, '')
@@ -971,13 +1688,14 @@ async function pollLatest() {
       fetchCatalog(),
       fetchTree(),
     ])
-    partsCatalog = normalizeCatalog(catalog).parts
+    const normalized = normalizeCatalog(catalog)
+    partsCatalog = normalized.parts
     fileTree = tree
-    await fillPartsSelect(normalizeCatalog(catalog).names)
+    await fillPartsSelect(normalized.names)
     renderFileTree()
     const latest = latestRes.ok ? await latestRes.json() : {}
     const stamp = Number(latest.updatedAt) || 0
-    if (latest.name && stamp && stamp !== lastStamp) {
+    if (latest.name && stamp && stamp !== lastStamp && normalized.names.includes(latest.name)) {
       await showPart(latest.name, stamp)
     }
   } catch (err) {}
@@ -1005,6 +1723,18 @@ paramList.addEventListener('click', (event) => {
 
 const treeBox = document.getElementById('tree')
 if (treeBox) treeBox.addEventListener('click', (event) => {
+  const featureRow = event.target.closest('[data-feature-id]')
+  if (featureRow) {
+    const feature = (featureModel || []).find((item) => item.id === featureRow.dataset.featureId)
+    if (feature) {
+      if (feature.type === 'base') {
+        setStatus('基体来自原模型，可通过尺寸面板修改参数', '')
+        return
+      }
+      openFeatureForm(feature.type, feature)
+    }
+    return
+  }
   const row = event.target.closest('[data-face]')
   if (!row) return
   const fid = Number(row.dataset.face)
@@ -1029,10 +1759,165 @@ batchFieldsEl.addEventListener('input', (event) => {
   syncChrome()
 })
 
-const edgeToggle = document.getElementById('toggle-edges')
-if (edgeToggle) edgeToggle.addEventListener('click', toggleEdges)
+document.getElementById('render-style').addEventListener('change',event=>{
+  const style=event.target.value
+  toggleEdges(style==='wire',style==='edges')
+})
+const projectionToggle=document.getElementById('projection')
+projectionToggle.addEventListener('click',()=>{
+  orthographic=!orthographic
+  projectionToggle.textContent=orthographic?'正交':'透视'
+  projectionToggle.setAttribute('aria-pressed',String(orthographic))
+  if(controls) controls.zoomToCursor=!orthographic
+})
+document.querySelectorAll('[data-pick]').forEach(btn=>btn.addEventListener('click',()=>{
+  if (edgePickMode() && btn.dataset.pick !== 'edge') {
+    activeFeature = null
+    renderFeatureForm()
+  }
+  if (btn.dataset.pick !== pickMode || pickMode==='distance') setPickMode(btn.dataset.pick)
+}))
 const gridToggle = document.getElementById('toggle-grid')
 if (gridToggle) gridToggle.addEventListener('click', toggleGrid)
+
+if (featureToolsEl) {
+  featureToolsEl.addEventListener('click', (event) => {
+    const button = event.target.closest('[data-add-feature]')
+    if (!button) return
+    const type = button.dataset.addFeature
+    const operation = button.dataset.booleanOperation
+    closeBooleanMenu()
+    openFeatureForm(type, null, operation ? { operation } : {})
+  })
+}
+if (booleanMenuButton) {
+  booleanMenuButton.addEventListener('click', (event) => {
+    event.stopPropagation()
+    toggleBooleanMenu()
+  })
+}
+document.addEventListener('click', (event) => {
+  if (!booleanMenu || booleanMenu.hidden) return
+  if (event.target.closest('.toolbar-menu')) return
+  closeBooleanMenu()
+})
+if (undoBtn) undoBtn.addEventListener('click', () => historyAction('undo'))
+if (redoBtn) redoBtn.addEventListener('click', () => historyAction('redo'))
+if (featureFormEl) {
+  featureFormEl.addEventListener('change', (event) => {
+    const field = event.target?.dataset?.field
+    if (!field || !activeFeature) return
+    const form = {...defaultFeatureParams(activeFeature.type),...featureFormState()}
+    if (field==='target' && activeFeature.type==='boolean' &&
+        (form.tool===form.target || (!form.target && form.tool==='@main'))) {
+      form.tool = form.target ? '@main' : availableBodies(featureModel,activeFeature.id).at(-1)?.[0] || ''
+    }
+    activeFeature.form = form
+    if (field==='target') showBody(form.target || '@main')
+    selectedEdges = new Set(Array.isArray(activeFeature.form.edges) ? activeFeature.form.edges : [])
+    if (event.target.tagName === 'SELECT' || event.target.type === 'checkbox') renderFeatureForm()
+    else updateEdgeHighlight()
+  })
+  featureFormEl.addEventListener('focusin', ({target})=>{
+    if (target.dataset.raw !== undefined) {
+      target.value = target.dataset.raw
+      target.select()
+    }
+  })
+  featureFormEl.addEventListener('focusout', ({target})=>{
+    if (target.type!=='number' || !target.value) return
+    target.dataset.raw = target.title = target.value
+    target.value = String(Number(Number(target.value).toFixed(4)) || Number(target.value))
+  })
+  featureFormEl.addEventListener('input', (event) => {
+    if (event.target.type==='number') delete event.target.dataset.raw
+    if (event.target.id==='body-name' && activeFeature) activeFeature.name = event.target.value
+    if (!event.target?.dataset?.field || !activeFeature) return
+    activeFeature.form = featureFormState()
+    if (event.target.tagName !== 'SELECT') updateBodyPreview()
+    if (event.target.dataset.field === 'edges') {
+      selectedEdges = new Set(Array.isArray(activeFeature.form.edges) ? activeFeature.form.edges : [])
+      updateEdgeHighlight()
+    }
+  })
+  featureFormEl.addEventListener('click', (event) => {
+    const action = event.target?.closest?.('[data-feature-action]')?.dataset.featureAction
+    if (!action) return
+    if (action === 'cancel') {
+      activeFeature = null
+      selectedEdges.clear()
+      hoverEdgeId = null
+      renderFeatureForm()
+      renderTree()
+      setStatus('就绪', '')
+      return
+    }
+    if (action === 'remove') removeActiveFeature()
+  })
+  featureFormEl.addEventListener('submit', (event) => {
+    event.preventDefault()
+    submitFeatureForm()
+  })
+}
+window.addEventListener('message', (event) => {
+  if (event.origin !== location.origin) return
+  const data = event.data
+  if (!data || typeof data !== 'object') return
+  if (data.type === 'simplecad:feature') {
+    if (featureBusy) return
+    if (!hasFeatureModel) {
+      setStatus('该零件不是特征模型，无法编辑特征', 'error')
+      return
+    }
+    const type = String(data.featureType || '')
+    if (!FEATURE_LABELS[type]) return
+    if (type === 'body') {
+      openFeatureForm(type,null,{...data.dimensions,shape:data.operation})
+      return
+    }
+    openFeatureForm(type, null, data.operation ? { operation: String(data.operation) } : {})
+  } else if (data.type === 'simplecad:history') {
+    historyAction(['redo','recompute'].includes(data.action)?data.action:'undo')
+  }
+})
+window.addEventListener('keydown', (event) => {
+  if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='s'){
+    event.preventDefault()
+    window.parent.postMessage({type:'simplecad:save',as:event.shiftKey},location.origin)
+    return
+  }
+  if (event.key === 'Escape' && !featureAbort && !activeFeature && pickMode !== 'face') {
+    setPickMode('face')
+    return
+  }
+  if (event.key === 'Escape' && booleanMenu && !booleanMenu.hidden) {
+    closeBooleanMenu()
+    return
+  }
+  if (event.key === 'Escape' && featureAbort) {
+    featureAbort.abort()
+    return
+  }
+  if(event.key==='Escape' && activeFeature){
+    featureFormEl.querySelector('[data-feature-action="cancel"]')?.click()
+    return
+  }
+  const tag = document.activeElement?.tagName
+  if(!event.ctrlKey && !event.metaKey && !event.altKey && !['INPUT','TEXTAREA','SELECT'].includes(tag)){
+    if(event.key.toLowerCase()==='f') resetView()
+    if(event.key.toLowerCase()==='o') projectionToggle.click()
+  }
+  if (!(event.ctrlKey || event.metaKey) || event.altKey) return
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
+  const key = event.key.toLowerCase()
+  if (key === 'z' && !event.shiftKey) {
+    event.preventDefault()
+    historyAction('undo')
+  } else if (key === 'y' || (key === 'z' && event.shiftKey)) {
+    event.preventDefault()
+    historyAction('redo')
+  }
+})
 
 let applyAbort = null
 let applyTimer = 0
@@ -1070,7 +1955,6 @@ document.getElementById('form').addEventListener('submit', async (event) => {
     })
     const data = await res.json()
     if (!res.ok || data.ok === false) throw new Error(data.error || '重建失败')
-    lastStamp = Number(data.updatedAt) || lastStamp
     if (data.params && data.params.values) allParams = data.params.values
     savedParams = {...allParams}
     if (allParams.length && allParams.width && allParams.height) {
@@ -1079,12 +1963,9 @@ document.getElementById('form').addEventListener('submit', async (event) => {
     const catalog = await fetchCatalog()
     partsCatalog = normalizeCatalog(catalog).parts
     fileTree = await fetchTree()
-    await loadGlb(++loadingToken, undefined, true)
+    await refreshAfterModelChange(data)
     renderParamList()
     renderBatchFields(featureSel && FEATURES[featureSel] && allParams[FEATURES[featureSel].id] != null ? featureSel : null)
-    renderFaceInfo()
-    syncChrome()
-    await Promise.all([renderIssues(), renderTree(), renderMetadata(), renderAdvice()])
     setStatus('参数已更新', 'ok')
   } catch (err) {
     if (err?.name === 'AbortError') {
@@ -1112,5 +1993,14 @@ await fillPartsSelect(partsCatalog.map((row) => row.name))
 lastStamp = initial.stamp || 0
 renderFileTree()
 if (initial.name) await showPart(initial.name, lastStamp)
-else setLoading('暂无零件。在对话中描述零件和尺寸，生成后将在这里显示。')
+else if(query.get('blank')==='1'){
+  ensureScene()
+  camera.position.set(100,100,100)
+  controls.update()
+  clearLoading()
+  document.getElementById('tree').textContent='空白零件'
+  document.getElementById('param-list').closest('details').hidden=true
+  renderFaceInfo()
+  setStatus('就绪','')
+}else setLoading('暂无零件。在对话中描述零件和尺寸，生成后将在这里显示。')
 setInterval(pollLatest, 2500)

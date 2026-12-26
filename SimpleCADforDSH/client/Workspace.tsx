@@ -4,13 +4,27 @@ import * as React from 'react'
 import { Activity } from './Activity.tsx'
 import { Mark } from './Mark.tsx'
 import { clampWidth } from './model.ts'
-import { base, list, download, remove, removeModel, upload } from './api.ts'
+import { base, request, list, download, remove, removeModel, upload } from './api.ts'
 import { event, toggleEvent } from './events.ts'
 const widthKey = 'simplecadfordsh:pane-width'
 export function Workspace() {
   const theme = useTheme()
   const [visible,show] = React.useState(false)
-  const [part,select] = React.useState('')
+  const [rendered,setRendered]=React.useState(false)
+  const [expanded,setExpanded]=React.useState(false)
+  React.useEffect(()=>{
+    let timer:ReturnType<typeof setTimeout>|undefined
+    let frame=0
+    if(visible){
+      setRendered(true)
+      frame=requestAnimationFrame(()=>{frame=requestAnimationFrame(()=>setExpanded(true))})
+    }else{
+      setExpanded(false)
+      timer=setTimeout(()=>setRendered(false),220)
+    }
+    return ()=>{cancelAnimationFrame(frame);if(timer)clearTimeout(timer)}
+  },[visible])
+  const [part,select] = React.useState<string|null>('')
   const [revision,refresh] = React.useReducer(n=>n+1,0)
   const [rows,setRows] = React.useState<Awaited<ReturnType<typeof list>>>([])
   const [history,showHistory] = React.useState(false)
@@ -22,9 +36,31 @@ export function Workspace() {
   const [width,setWidth] = React.useState(Number(localStorage.getItem(widthKey)) || 940)
   const [available,resize] = React.useState(window.innerWidth)
   const input = React.useRef<HTMLInputElement>(null)
+  const iframeRef = React.useRef<HTMLIFrameElement>(null)
   const pane = React.useRef<HTMLElement>(null)
   const drag = React.useRef(0)
   const [sidebar,setSidebar] = React.useState(0)
+  const [cadState,setCadState] = React.useState({name:'',hasModel:false,canUndo:false,canRedo:false,busy:false})
+  React.useEffect(()=>{
+    function onMessage(event:MessageEvent) {
+      if (event.origin !== window.location.origin || event.source !== iframeRef.current?.contentWindow) return
+      const data = event.data
+      if(data?.type==='simplecad:save'){
+        window.dispatchEvent(new KeyboardEvent('keydown',{key:'s',ctrlKey:true,shiftKey:Boolean(data.as)}))
+        return
+      }
+      if (!data || data.type !== 'simplecad:feature-state') return
+      setCadState({name:data.name||'',hasModel:Boolean(data.hasModel),canUndo:Boolean(data.canUndo),canRedo:Boolean(data.canRedo),busy:Boolean(data.busy)})
+    }
+    window.addEventListener('message', onMessage)
+    return ()=>window.removeEventListener('message', onMessage)
+  },[])
+  function sendFeature(type:string, operation?:string,dimensions?:Record<string,number>) {
+    iframeRef.current?.contentWindow?.postMessage({type:'simplecad:feature',featureType:type,operation,dimensions}, window.location.origin)
+  }
+  function sendHistory(action:'undo'|'redo'|'recompute') {
+    iframeRef.current?.contentWindow?.postMessage({type:'simplecad:history',action}, window.location.origin)
+  }
   const actual = clampWidth(width, available, sidebar)
   React.useEffect(()=>{
     function activate(e:Event) {
@@ -44,15 +80,15 @@ export function Workspace() {
     }
   },[])
   React.useLayoutEffect(()=>{
-    if (!visible) return
+    if (!rendered) return
     const frame = pane.current?.closest('[data-shell-overlay]')?.parentElement
     const left = frame?.querySelector<HTMLElement>(':scope > [class*="sidebarCol"]')
     const observer = new ResizeObserver(() => setSidebar(frame?.hasAttribute('data-sidebar-drawer') ? 0 : left?.offsetWidth || 0))
     if (left) observer.observe(left)
     frame?.classList.add('sc-layout')
-    frame?.style.setProperty('--sc-width',actual < available ? actual+'px' : '0px')
+    frame?.style.setProperty('--sc-width',visible && actual < available ? actual+'px' : '0px')
     return ()=>{observer.disconnect();frame?.classList.remove('sc-layout');frame?.style.removeProperty('--sc-width')}
-  },[visible,actual,available])
+  },[visible,rendered,actual,available])
   React.useEffect(()=>{
     if (!visible) return
     let live = true
@@ -63,16 +99,36 @@ export function Workspace() {
     setPending(operation);notify('')
     try {await action();refresh()} catch(e){notify(String(e))} finally {setPending(null)}
   }
-  if (!visible) return null
-  return <aside className="sc-pane" ref={pane} data-theme={theme} style={{width:actual}} aria-label="CAD 工作台">
+  React.useEffect(()=>{
+    const saved=()=>list().then(setRows).catch(()=>{})
+    window.addEventListener('simplecad:sketch-saved',saved)
+    return ()=>window.removeEventListener('simplecad:sketch-saved',saved)
+  },[])
+  if (!rendered) return null
+  return <aside className="sc-pane" ref={pane} data-open={expanded} aria-hidden={!visible} data-theme={theme} style={{width:actual}} aria-label="CAD 工作台">
     <div className="sc-drag" role="separator" aria-orientation="vertical" onPointerDown={e=>{
       drag.current=actual+e.clientX;e.currentTarget.setPointerCapture(e.pointerId)
     }} onPointerMove={e=>{if(e.currentTarget.hasPointerCapture(e.pointerId)) setWidth(clampWidth(drag.current-e.clientX,available,sidebar))}}
       onPointerUp={()=>localStorage.setItem(widthKey,String(actual))}/>
-    <header><Mark/><strong>SimpleCAD</strong>
-      <button aria-expanded={library} onClick={()=>{toggle(!library);showHistory(false)}}>零件库 {rows.length}</button>
+    <Design onSave={async as=>{
+      const current=cadState.name||part
+      if(!current){notify('请先创建或打开零件');return}
+      const target=as?prompt('另存到零件库，输入名称',current+'-副本'):current
+      if(!target)return
+      try{
+        await request('/save',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:current,target})})
+        select(target);refresh();notify('已保存到零件库')
+      }catch(e){notify(e instanceof Error?e.message:String(e))}
+    }} onBlank={()=>{
+      select(null);refresh();toggle(false);showHistory(false);notify('')
+      setCadState({name:'',hasModel:false,canUndo:false,canRedo:false,busy:false})
+    }} header={newMenu=><>
+    <header className="sc-document"><Mark/><strong>SimpleCAD</strong>
+      <span title={cadState.name||part||''}>{cadState.name||part||(part===null?'未命名':'工作区')}</span>
+      <button aria-expanded={library} onClick={()=>{toggle(!library);showHistory(false)}}>零件库{rows.length ? ' '+rows.length : ''}</button>
       <button aria-expanded={history} onClick={()=>{showHistory(!history);toggle(false)}}>Agent</button>
-      <span>{part || '工作区'}</span>
+
+      {newMenu}
       <input hidden type="file" accept=".step,.stp,.glb" ref={input} onChange={e=>{
         const file=e.target.files?.[0];e.target.value=''
         if (!file) return
@@ -83,11 +139,12 @@ export function Workspace() {
       <button disabled={busy} aria-busy={pending==='import'} onClick={()=>input.current?.click()}>
         {pending==='import' ? '导入中…' : '导入'}
       </button>
-      <button onClick={()=>refresh()} title="重新加载模型">刷新</button>
-      <button onClick={()=>show(false)} aria-label="收起工作台">收起</button>
+      <button onClick={()=>cadState.hasModel?sendHistory('recompute'):refresh()} title="重新计算模型" aria-label="刷新"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"><path d="M20 10a8 8 0 1 0-1 6M20 4v6h-6"/></svg></button>
+      <button onClick={()=>show(false)} aria-label="收起工作台" title="收起工作台"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"><path d="m8 5 7 7-7 7"/></svg></button>
     </header>
     {notice && <div className="sc-notice" role="alert">{notice}<button aria-label="关闭提示" onClick={()=>notify('')}>×</button></div>}
-    <Design created={name=>{select(name);refresh();toggle(false);showHistory(false)}}/>
+    </>} created={name=>{select(name);refresh();toggle(false);showHistory(false)}}
+      feature={cadState} onFeature={sendFeature} onUndo={()=>sendHistory('undo')} onRedo={()=>sendHistory('redo')}/>
     <div className="sc-content">
       {history && <Activity select={name=>{select(name);refresh()}}/>}
       {library && <nav aria-label="零件库">
@@ -95,8 +152,18 @@ export function Workspace() {
         {!rows.length && <p>导入文件，或在对话中描述要创建的零件。</p>}
         {rows.filter(r=>r.id.toLowerCase().includes(filter.toLowerCase())).map(row=>
           <section key={row.id} data-current={row.name===part}>
-            <button title={row.id} onClick={()=>{select(row.name);refresh();if(actual<760)toggle(false)}}>{row.name}</button>
+            <button title={row.id} onClick={()=>{
+              if(row.files.every(file=>file.name.endsWith('.sketch.json'))){
+                window.dispatchEvent(new CustomEvent('simplecad:open-sketch',{detail:row.name}))
+                toggle(false)
+                return
+              }
+              select(row.name);refresh();if(actual<760)toggle(false)
+            }}>{row.name}</button>
             <div className="sc-files">
+              {row.files.some(file=>file.name.endsWith('.sketch.json'))&&<button onClick={()=>{
+                window.dispatchEvent(new CustomEvent('simplecad:open-sketch',{detail:row.name}));toggle(false)
+              }}>编辑草图</button>}
               {row.files.map(file=><a key={file.path} href={download(file)} download title={file.path}>{file.name.split('.').pop()?.toUpperCase()} ↓</a>)}
               {row.folder==='models/' ? <button disabled={busy} aria-label={'删除零件 '+row.name} onClick={()=>{
                 if(confirm('删除零件「'+row.name+'」及其建模脚本、导出文件、预览和检查记录？此操作无法撤销。'))
@@ -107,7 +174,7 @@ export function Workspace() {
             </div>
           </section>)}
       </nav>}
-      <iframe title="CAD 三维视图" key={revision} src={base+'/view?panel=1&embed=1&name='+encodeURIComponent(part)+'&theme='+theme}/>
+      <iframe ref={iframeRef} title="CAD 三维视图" key={revision} src={base+'/view?panel=1&embed=1&name='+encodeURIComponent(part??'')+(part===null?'&blank=1':'')+'&theme='+theme}/>
     </div>
   </aside>
 }

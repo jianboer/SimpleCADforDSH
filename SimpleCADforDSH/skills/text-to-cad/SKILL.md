@@ -23,6 +23,8 @@ Host is DeepSeek Harness. CAD runtime is SimpleCADforDSH-owned (`SimpleCADforDSH
 - `simplecadfordsh_snapshot` — render PNG orthographic (iso/front/right/top) views to `SimpleCADforDSH/models/<name>.view_*.png`
 - `simplecadfordsh_similarity` — CAD-vs-reference-image silhouette IoU; pass `ref_image` (or auto-use `SimpleCADforDSH/models/<name>.ref.png`); writes `SimpleCADforDSH/models/<name>.similarity.json`
 - `simplecadfordsh_advice` — rule-based AI suggestions from QA + similarity + IR; writes `SimpleCADforDSH/models/<name>.advice.json`
+- `simplecadfordsh_feature` — add, update or remove a FreeCAD-style feature on a feature model: `sketch` (rectangle/circle), `pad`, `hole`, `boolean` (union/subtract/intersect), `fillet`, `chamfer`. Returns the feature tree plus fresh facts/qa; invalid edits keep the previous model.
+- `simplecadfordsh_undo` / `simplecadfordsh_redo` — undo or redo the last feature edit and rebuild the model.
 
 **Unavailable tools**: `simplecadfordsh_part`, `simplecadfordsh_assemble`, `simplecadfordsh_dfam`
 
@@ -37,7 +39,7 @@ When the user supplies a part image (photo / single view) alongside the text pro
 
 ## Direct design commands
 
-For a new rectangular plate, disk or washer use simplecadfordsh_design with a unique name, profile (rectangle or circle), length (diameter for circles), width for rectangles, height and optional hole diameter in mm. Review returned QA. For existing parts use simplecadfordsh_params and simplecadfordsh_apply. For complex geometry follow the workflow below.
+For a new rectangular plate, disk or washer use simplecadfordsh_design with a unique name, profile (rectangle or circle), length (diameter for circles), width for rectangles, height and optional hole diameter in mm. It creates a feature model (`models/<name>.model.json`) with sketch + pad + optional hole; further edits can use `simplecadfordsh_feature`, `simplecadfordsh_undo/redo` or `simplecadfordsh_apply`. Review returned QA. For existing parts use simplecadfordsh_params and simplecadfordsh_apply. For complex geometry follow the workflow below.
 
 ## Workflow
 

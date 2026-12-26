@@ -6,10 +6,11 @@ An intelligent parametric CAD generation and retrieval plugin for [DeepSeek Harn
 
 Describe a part or attach a reference image in dsh chat, and an agent calls the CAD tools to build an editable parametric model. The plugin also supports retrieval and reuse of existing models, geometry and dimension checks, in-pane dimension editing with basic CAD operations, and STEP/STL/GLB export.
 
-![SimpleCADforDSH](assets/preview.png)
+![SimpleCADforDSH](assets/overview.png)
 
 ## News
 
+- 2026-12: Added FreeCAD-style feature editing: sketch, pad, hole, boolean, fillet/chamfer with edge selection, feature tree and undo/redo; fixed GLB export coordinates when trimesh is unavailable.
 - 2026-12: Updated feature status and TODO from the project plan report; added the Chinese README.
 - 2026-12: FreeCAD-like viewport shading; cancellable build123d worker with elapsed-time progress; upload limits, GLB validation and overwrite protection; route tests.
 - 2026-12: Moved the plugin under `SimpleCADforDSH/`, added `npm start` and `npm test`, pinned Python dependencies.
@@ -47,8 +48,8 @@ Set `SIMPLECADFORDSH_PYTHON` in `.env.local` to that Python interpreter. `DSH_CL
 - [ ] Single-view and multi-view image-to-CAD
 - [ ] Text-to-CAD model adapters and a unified generator interface
 - [ ] ABC subset text, image and multi-image retrieval with provenance, specification and version details
-- [ ] Boolean union, fillet and chamfer
-- [ ] Undo, operation history and model tree
+- [x] Boolean union, fillet and chamfer
+- [x] Undo, operation history and model tree
 - [ ] Export compatibility checks, fixed demo script, full regression and v1.0 archive
 
 ## Docs

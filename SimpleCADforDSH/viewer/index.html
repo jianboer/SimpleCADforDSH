@@ -50,22 +50,61 @@
         <div id="view">
           <div class="overlay" id="status" role="status">加载中…</div>
           <div id="drawing-label"></div>
-          <div class="viewport-hint" id="hint">拖动旋转　滚轮缩放</div>
-          <div class="display-tools" aria-label="显示选项" role="group">
-            <button id="toggle-edges" type="button">轮廓线</button>
-            <button id="toggle-grid" type="button">网格</button>
+          <div class="viewport-toolbar" id="feature-tools" role="toolbar" aria-label="特征">
+            <button type="button" data-add-feature="sketch" disabled>草图</button>
+            <button type="button" data-add-feature="pad" disabled>拉伸</button>
+            <button type="button" data-add-feature="hole" disabled>孔</button>
+            <div class="toolbar-menu">
+              <button type="button" id="boolean-menu-button" aria-haspopup="menu" aria-expanded="false" disabled>布尔 ▾</button>
+              <div class="toolbar-menu-list" id="boolean-menu" role="menu" hidden>
+                <button type="button" role="menuitem" data-add-feature="boolean" data-boolean-operation="union">并集</button>
+                <button type="button" role="menuitem" data-add-feature="boolean" data-boolean-operation="subtract">差集</button>
+                <button type="button" role="menuitem" data-add-feature="boolean" data-boolean-operation="intersect">交集</button>
+              </div>
+            </div>
+            <button type="button" data-add-feature="fillet" disabled>圆角</button>
+            <button type="button" data-add-feature="chamfer" disabled>倒角</button>
+            <span class="toolbar-sep" aria-hidden="true"></span>
+            <button type="button" id="undo" disabled>撤销</button>
+            <button type="button" id="redo" disabled>重做</button>
           </div>
           <div class="floating-edit" id="floating-edit" hidden></div>
+        </div>
+          <div class="display-tools" aria-label="显示选项" role="group">
+            <div class="pick-group" role="group" aria-label="选择过滤器">
+            <button type="button" data-pick="vertex">点</button>
+            <button type="button" data-pick="edge">边</button>
+            <button type="button" data-pick="face" data-active="true">面</button>
+            <button type="button" data-pick="body" title="选择实体作为下一条命令的目标">实体</button>
+            <button type="button" data-pick="distance" title="依次点选两个顶点，Esc 退出">测距</button>
+            </div>
+            <div class="view-group">
+              <select id="render-style" aria-label="显示模式" title="显示模式">
+                <option value="solid">着色</option>
+                <option value="edges">着色带边</option>
+                <option value="wire">线框</option>
+              </select>
+            <button id="projection" type="button" title="切换正交 / 透视投影">透视</button>
+            <button id="toggle-grid" type="button">网格</button>
+          </div>
         </div>
       </section>
       <div class="sheet-resize-grip" id="sheet-grip" title="拖动调整面板宽度" role="separator" aria-orientation="vertical"></div>
       <aside class="sheet-panel" id="sheet">
         <div class="inspector-tabs" role="group" aria-label="属性面板">
-          <button data-panel="design" aria-pressed="true">设计</button>
+          <button data-panel="design" aria-pressed="true">模型</button>
           <button data-panel="verify" aria-pressed="false">检查</button>
-          <button data-panel="structure" aria-pressed="false">结构</button>
+
         </div>
         <section id="panel-design">
+        <details class="section" id="body-list" open hidden>
+          <summary>实体</summary>
+          <div id="body-rows"></div>
+        </details>
+        <details class="section" id="feature-tree" open>
+          <summary>特征树</summary>
+          <div class="section-body" id="tree"><div class="info-empty">—</div></div>
+        </details>
         <details class="section" open>
           <summary>尺寸 <small>mm</small></summary>
           <div class="section-body" id="param-list"></div>
@@ -81,11 +120,25 @@
           </div>
         </details>
         <details class="section" open>
+          <summary>任务</summary>
+          <div class="section-body" id="feature-form"><div class="info-empty">选择特征或新建特征。</div></div>
+          <div class="section-body feature-error" id="feature-error" role="alert" hidden></div>
+        </details>
+        <details class="section" open>
           <summary>面属性</summary>
           <div class="section-body" id="face-info"><div class="info-empty">未选择</div></div>
         </details>
         </section>
         <section id="panel-verify" hidden>
+        <details class="section" id="physical" open hidden>
+          <summary>物理属性</summary>
+          <div class="info-row"><span>实体数</span><span data-value="count"></span></div>
+          <div class="info-row"><span>包围盒</span><span data-value="size"></span></div>
+          <div class="info-row"><span>表面积</span><span data-value="area"></span></div>
+          <div class="info-row"><span>总体积</span><span data-value="volume"></span></div>
+          <label class="info-row">密度 g/cm³<input type="number" min="0.001" step="any" value="7.85"></label>
+          <div class="info-row"><span>估算质量</span><span data-value="mass"></span></div>
+        </details>
         <details class="section" open>
           <summary>质量检查 <span class="sec-badge" id="issues-badge"></span></summary>
           <div class="section-body" id="issues"><div class="info-empty">—</div></div>
@@ -94,13 +147,7 @@
           <summary>设计建议</summary>
           <div class="section-body" id="advice"><div class="info-empty">生成零件后可查看建议。</div></div>
         </details>
-        </section>
-        <section id="panel-structure" hidden>
-        <details class="section" open>
-          <summary>模型结构</summary>
-          <div class="section-body" id="tree"><div class="info-empty">—</div></div>
-        </details>
-        <details class="section" open>
+        <details class="section">
           <summary>文件与属性</summary>
           <div class="section-body" id="metadata"><div class="info-empty">—</div></div>
           <div class="section-body artifact-list" id="artifacts"></div>

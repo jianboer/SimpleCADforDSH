@@ -3,7 +3,7 @@ import { deleteModel } from './delete-model.js'
  * Same-origin CAD assets on the dsh webServer. Official plugin API, not a UI slot.
  */
 import { randomUUID } from 'node:crypto'
-import { createReadStream, existsSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { createReadStream, renameSync, readdirSync, copyFileSync, existsSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { basename, extname, join } from 'node:path'
 import { runCadCli } from './cli.js'
 import { buildWorkspace3dTree, isPreviewable3d, listParts, resolveBrowsePath, safeJoin } from './model-files.js'
@@ -109,6 +109,68 @@ export async function handleRequest(paths, req, res) {
   const limits = paths.limits || DEFAULT_LIMITS
   const url = new URL(req.url || '/', 'http://127.0.0.1')
   const path = url.pathname
+  if (path === '/simplecadfordsh/save' && req.method==='POST') {
+    try{
+      const {name,target}=JSON.parse((await readBody(req,limits.json)).toString('utf8'))
+      const valid=v=>typeof v==='string' && /^[\p{L}\p{N}_-]{1,64}$/u.test(v)
+      if(!valid(name)||!valid(target))throw Error('零件名无效')
+      const endings=['.step','.glb','.stl','.step.py','.model.json','.history.json','.topology.json','.qa.json','.ir.json','.brief.json','.advice.json','.similarity.json','.sketch.json','.view_iso.png','.view_front.png','.view_right.png','.view_top.png']
+      const files=endings.map(ext=>name+ext).filter(file=>existsSync(join(modelsDir,file)))
+      if(!files.some(file=>file===name+'.step'||file===name+'.glb'))throw Error('请先生成零件')
+      if(target===name)return sendJson(res,200,{ok:true,name})
+      if(readdirSync(modelsDir).some(file=>file.startsWith(target+'.')))throw Error('同名零件已存在')
+      const created=[]
+      try{
+        for(const file of files){
+          const dest=join(modelsDir,target+file.slice(name.length))
+          if(file.endsWith('.json')||file.endsWith('.py')){
+            let content=readFileSync(join(modelsDir,file),'utf8')
+            const rename=v=>{
+              if(typeof v==='string'){
+                if(v===name)return target
+                for(const ext of endings){
+                  v=v.replaceAll(name+ext,target+ext)
+                }
+                return v.replaceAll('.'+name+'.base.step','.'+target+'.base.step')
+              }
+              if(Array.isArray(v))return v.map(rename)
+              if(v&&typeof v==='object')return Object.fromEntries(Object.entries(v).map(([k,x])=>[k,rename(x)]))
+              return v
+            }
+            content=file.endsWith('.json')?JSON.stringify(rename(JSON.parse(content)),null,2):rename(content)
+            writeFileSync(dest,content,{flag:'wx'})
+          }else copyFileSync(join(modelsDir,file),dest,1)
+          created.push(dest)
+        }
+        const base=join(modelsDir,'.'+name+'.base.step')
+        if(existsSync(base)){
+          const dest=join(modelsDir,'.'+target+'.base.step')
+          copyFileSync(base,dest,1);created.push(dest)
+        }
+      }catch(error){for(const file of created)unlinkSync(file);throw error}
+      return sendJson(res,200,{ok:true,name:target})
+    }catch(error){return sendJson(res,400,{ok:false,error:error.message})}
+  }
+  if (path === '/simplecadfordsh/sketch') {
+    try {
+      const body=req.method==='POST'?JSON.parse((await readBody(req,limits.json)).toString('utf8')):null
+      const name=body?.name||url.searchParams.get('name')
+      if(typeof name!=='string'||! /^[\p{L}\p{N}_-]{1,64}$/u.test(name))throw Error('零件名无效')
+      const file=join(modelsDir,name+'.sketch.json')
+      if(req.method==='GET')return sendJson(res,200,JSON.parse(readFileSync(file,'utf8')))
+      if(req.method!=='POST')return sendJson(res,405,{ok:false})
+      if(!Array.isArray(body.items)||body.items.length>10000)throw Error('草图无效')
+      const types=['point','line','polyline','rectangle','circle','ellipse','arc','spline']
+      for(const item of body.items){
+        if(!types.includes(item.tool)||!Array.isArray(item.points)||!item.points.length||
+          item.points.some(p=>!Array.isArray(p)||p.length!==2||p.some(v=>!Number.isFinite(v)||Math.abs(v)>10000)))throw Error('草图坐标无效')
+      }
+      const temp=file+'.tmp'
+      writeFileSync(temp,JSON.stringify({version:1,name,items:body.items,frame:body.frame})+'\n')
+      renameSync(temp,file)
+      return sendJson(res,200,{ok:true,name})
+    }catch(error){return sendJson(res,400,{ok:false,error:error.message})}
+  }
   if (path === '/simplecadfordsh/design' && req.method === 'POST') {
     if (req.headers['content-type'] !== 'application/json' || req.headers['sec-fetch-site'] === 'cross-site')
       return sendJson(res, 403, { ok: false })
@@ -172,6 +234,53 @@ export async function handleRequest(paths, req, res) {
       sendJson(res, 200, result)
     } catch (error) {
       sendJson(res, 500, { ok: false, error: String(error.message || error) })
+    }
+    return
+  }
+  if (path === '/simplecadfordsh/model' && req.method === 'GET') {
+    const name = url.searchParams.get('name') || ''
+    if (!name) return sendJson(res, 400, { ok: false, error: 'name required' })
+    try {
+      const signal = abortOnDisconnect(res)
+      const result = workerJob
+        ? await workerJob({ cmd: 'model', action: 'get', name }, { signal })
+        : await runCadCli({ pythonBin, cli, cwd: projectRoot, args: ['model', '--action', 'get', '--name', name], signal })
+      sendJson(res, 200, result)
+    } catch (error) {
+      sendJson(res, 500, { ok: false, error: String(error.message || error) })
+    }
+    return
+  }
+  if (path === '/simplecadfordsh/model/feature' && req.method === 'POST') {
+    try {
+      const body = JSON.parse((await readBody(req, limits.json)).toString('utf8'))
+      const name = String(body.name || '')
+      if (!name) return sendJson(res, 400, { ok: false, error: 'name required' })
+      const action = ['add', 'update', 'remove'].includes(body.action) ? body.action : 'add'
+      const job = { cmd: 'model', action, name, feature: body.feature, feature_id: body.feature_id, revision: body.revision }
+      const signal = abortOnDisconnect(res)
+      const result = workerJob
+        ? await workerJob(job, { signal })
+        : await runCadCli({ pythonBin, cli, cwd: projectRoot, args: ['model', '--action', action, '--name', name, '--json-stdin'], stdinText: JSON.stringify(job), signal })
+      sendJson(res, result.ok === false ? 400 : 200, result)
+    } catch (error) {
+      sendJson(res, error.status || 500, { ok: false, error: String(error.message || error) })
+    }
+    return
+  }
+  if ((path === '/simplecadfordsh/model/undo' || path === '/simplecadfordsh/model/redo' || path === '/simplecadfordsh/model/recompute') && req.method === 'POST') {
+    try {
+      const body = JSON.parse((await readBody(req, limits.json)).toString('utf8'))
+      const name = String(body.name || '')
+      if (!name) return sendJson(res, 400, { ok: false, error: 'name required' })
+      const action = path.endsWith('/recompute')?'recompute':path.endsWith('/undo') ? 'undo' : 'redo'
+      const signal = abortOnDisconnect(res)
+      const result = workerJob
+        ? await workerJob({ cmd: 'model', action, name, revision: body.revision }, { signal })
+        : await runCadCli({ pythonBin, cli, cwd: projectRoot, args: ['model', '--action', action, '--name', name], signal })
+      sendJson(res, result.ok === false ? 400 : 200, result)
+    } catch (error) {
+      sendJson(res, error.status || 500, { ok: false, error: String(error.message || error) })
     }
     return
   }
