@@ -223,3 +223,6 @@
   .sc-content nav { width:170px; padding:10px }
   .sc-pane:has(:is(.sc-draft,.sc-design)):has(.sc-content nav) { grid-template-columns:170px minmax(0,1fr) }
 }
+.sc-reference-menu { position:fixed; z-index:1000; min-width:200px; display:flex; flex-direction:column; padding:4px; background:var(--sc-bg); color:var(--sc-text); border:1px solid var(--sc-border); border-radius:6px; box-shadow:0 5px 18px #0003 }
+.sc-reference-menu button { text-align:left; padding:8px 10px }
+.sc-reference-menu button:disabled { opacity:.4 }

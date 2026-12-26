@@ -1,3 +1,5 @@
+import { activateReferenceSession } from './references.ts'
+import { ReferenceBridge } from './ReferenceBridge.tsx'
 import { Workspace } from './Workspace.tsx'
 import { Mark } from './Mark.tsx'
 import { open, toggleWorkspace } from './events.ts'
@@ -5,12 +7,13 @@ import * as React from 'react'
 import { labels, parseResult, type Block } from './model.ts'
 
 declare const CAD_CSS: string
-function Launcher({wide}: {wide?:boolean}) {
+function Launcher({wide,sessionId}: {wide?:boolean,sessionId?:string}) {
+  React.useEffect(()=>activateReferenceSession(sessionId),[sessionId])
   const sidebar = wide !== undefined
   return <button type="button" className="sc-launch" data-wide={wide} ref={button => {
       if (button && wide) button.classList.toggle("sc-classic", !getComputedStyle(button).getPropertyValue("--dsh-sidebar-row-padding"))
     }}
-    aria-label="CAD 工作台" onClick={toggleWorkspace}>
+    aria-label="CAD 工作台" onClick={()=>{activateReferenceSession(sessionId);toggleWorkspace()}}>
     <Mark/>{(!sidebar || wide) && <span>CAD</span>}
   </button>
 }
@@ -42,6 +45,7 @@ export function apply(ctx:Context) {
   const slot=(name:string,config:Record<string,unknown>,component:React.ComponentType<any>)=>
     ctx.slots.inject(name,()=>ctx.slots.register({name,...config},component))
   for(const key of Object.keys(labels)) slot('tool.call.toolview',{key:'simplecadfordsh_'+key},Result)
+  slot('conversation.input.dock',{id:'simplecadfordsh-reference-bridge'},ReferenceBridge)
   slot('shell.overlay',{id:'simplecadfordsh-pane'},Workspace)
   for (const name of ['sidebar.footer.action','conversation.session.header.actions'])
     slot(name,{id:'simplecadfordsh-open',order:40,label:'SimpleCAD'},Launcher)

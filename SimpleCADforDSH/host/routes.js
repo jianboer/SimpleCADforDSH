@@ -1,3 +1,4 @@
+import { createReference, resolveReference } from './references.js'
 import { deleteModel } from './delete-model.js'
 /**
  * Same-origin CAD assets on the dsh webServer. Official plugin API, not a UI slot.
@@ -109,6 +110,16 @@ export async function handleRequest(paths, req, res) {
   const limits = paths.limits || DEFAULT_LIMITS
   const url = new URL(req.url || '/', 'http://127.0.0.1')
   const path = url.pathname
+  if(path==='/simplecadfordsh/references'){
+    try{
+      if(req.method==='POST'){
+        if(req.headers['sec-fetch-site']==='cross-site')return sendJson(res,403,{ok:false,error:'禁止跨站引用'})
+        return sendJson(res,200,createReference(paths,JSON.parse((await readBody(req,limits.json)).toString('utf8'))))
+      }
+      if(req.method==='GET')return sendJson(res,200,resolveReference(paths,url.searchParams.get('id'),url.searchParams.get('sessionId')))
+      return sendJson(res,405,{ok:false})
+    }catch(error){return sendJson(res,400,{ok:false,error:error.message})}
+  }
   if (path === '/simplecadfordsh/save' && req.method==='POST') {
     try{
       const {name,target}=JSON.parse((await readBody(req,limits.json)).toString('utf8'))

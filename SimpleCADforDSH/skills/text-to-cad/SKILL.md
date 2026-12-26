@@ -7,6 +7,12 @@ description: Generate and check STEP parts in SimpleCADforDSH via simplecadfords
 
 Host is DeepSeek Harness. CAD runtime is SimpleCADforDSH-owned (`SimpleCADforDSH/runtime/cad_cli.py`). Do not edit or import `text-to-cad/`, `Multi-Agent-CAD/`, `cad-viewer/`, or `deepseek-harness/`.
 
+## Geometry quoted from the CAD workspace
+
+When the user message includes a CAD reference ID, call `simplecadfordsh_resolve_reference` before interpreting or modifying that geometry. Use the returned authoritative entities, units and coordinate system. Never infer a face/edge/vertex ID from a screenshot or reuse an index after a rebuild. Use topology `body` and `localIndex` when the operation expects body-local indices.
+
+If `valid` is false, ask the user to select the current geometry again. A `snapshot_only` sketch can be analyzed or used to create a new model; it must not be applied to a similarly named saved document. Check `editable` before attempting edits. For feature edits, pass `reference_id` to `simplecadfordsh_feature`; the host checks ownership and the worker checks the expected revision before mutation. After a successful edit, resolve again and request a fresh selection if the previous reference is stale. Quoting only prepares input: wait for the user's message before acting.
+
 ## Tools
 
 **Use**

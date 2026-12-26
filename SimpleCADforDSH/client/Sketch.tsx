@@ -1,4 +1,5 @@
 import * as React from 'react'
+import { quoteGeometry } from './references.ts'
 import { request } from './api.ts'
 import { cornerPath, rectanglePoints, regularPolygon, arcPath, type Corner } from './sketch-geometry.ts'
 import { Dimensions } from './Dimensions.tsx'
@@ -76,6 +77,30 @@ export function Sketch({visible,tool,setTool,extrude,busy,documentName,historyRe
   visible:boolean,tool:Tool,setTool:(t:Tool)=>void,busy:boolean,documentName:string,
   extrude:(p:Profile,op:Operation,name:string)=>Promise<void>
 }){
+  const [referenceIds,setReferenceIds]=React.useState<number[]>([])
+  const [referenceMenu,setReferenceMenu]=React.useState<{x:number,y:number}|null>(null)
+  const [referenceNotice,setReferenceNotice]=React.useState('')
+  const [referencing,setReferencing]=React.useState(false)
+  function pickReferenceIndex(index:number|null,additive=false){
+    setReferenceIds(old=>index===null?[]:additive?(old.includes(index)?old.filter(i=>i!==index):[...old,index].slice(-100)):[index])
+  }
+  async function addToChat(whole=false){
+    if(referencing)return
+    setReferencing(true);setReferenceNotice('');setReferenceMenu(null)
+    try{
+      const ids=referenceIds.length?referenceIds:selected!==null?[selected]:[]
+      if(!whole&&!ids.length)throw Error('请先选择草图图元')
+      const message=await quoteGeometry({source:'sketch',name:savedName||documentName,
+        selection:whole?[{kind:'document',id:'sketch'}]:ids.map(id=>({kind:'sketch',id})),items})
+      setReferenceNotice(message)
+    }catch(err){setReferenceNotice(err instanceof Error?err.message:String(err))}
+    finally{setReferencing(false)}
+  }
+  React.useEffect(()=>{
+    const close=()=>setReferenceMenu(null)
+    window.addEventListener('pointerdown',close)
+    return ()=>window.removeEventListener('pointerdown',close)
+  },[])
   const [sides,setSides]=React.useState(6)
   const [projection,setProjection]=React.useState<{source:number,target:number|null}|null>(null)
   function projectTo(index:number){
@@ -231,6 +256,7 @@ export function Sketch({visible,tool,setTool,extrude,busy,documentName,historyRe
   const [future,remember]=React.useState<Item[][]>([])
   React.useEffect(()=>{
     setExtrema(null);setEditAction('');setEditError('');setProjection(null)
+    setReferenceIds([]);setReferenceMenu(null);setReferenceNotice('')
     edit(false);dimensionAt(null);setSaveOpen(false)
   },[items,visible,tool])
   const [selected,select]=React.useState<number|null>(null)
@@ -392,6 +418,7 @@ export function Sketch({visible,tool,setTool,extrude,busy,documentName,historyRe
           if(dimension){closeDimensions();return}
           if(editing){if(!busy)edit(false);return}
           if(multi&&pending.length>=2)finish(pending)
+          else if(!pending.length)setReferenceMenu({x:Math.max(0,Math.min(e.clientX,innerWidth-210)),y:Math.max(0,Math.min(e.clientY,innerHeight-105))})
           else stage([])
         }
       }}
@@ -401,7 +428,7 @@ export function Sketch({visible,tool,setTool,extrude,busy,documentName,historyRe
         if(editing||dimension)return
         if(e.key==='Tab'&&canDimension&&!e.shiftKey){e.preventDefault();beginDimension()}
         if(e.key==='Delete')removeSelection()
-        if(e.key==='Escape'){stage([]);select(null);setProjection(null);setEditAction('')}
+        if(e.key==='Escape'){stage([]);select(null);setProjection(null);setEditAction('');setReferenceIds([]);setReferenceMenu(null)}
         if(tool==='polyline'&&e.key.toLowerCase()==='c'&&!e.ctrlKey&&!e.metaKey&&pending.length>=3)
           finish([...pending,pending[0]])
         if(e.key==='Enter'&&multi&&pending.length>=2)finish(pending)
@@ -410,6 +437,13 @@ export function Sketch({visible,tool,setTool,extrude,busy,documentName,historyRe
       onContextMenu={e=>e.preventDefault()}
       onPointerDown={e=>{
         if(e.button===1||e.button===2||(e.button===0&&space.current)){
+          if(e.button===2&&!pending.length&&!editing&&!dimension){
+            const id=(e.target as Element).closest('[data-sketch-index]')?.getAttribute('data-sketch-index')
+            if(id!=null){
+              const index=Number(id)
+              if(!referenceIds.includes(index)){select(index);pickReferenceIndex(index,e.ctrlKey||e.metaKey||e.shiftKey)}
+            }
+          }
           e.preventDefault()
           pan.current={x:e.clientX,y:e.clientY,scale:e.currentTarget.getScreenCTM()!.a,frame,moved:false,button:e.button}
           e.currentTarget.setPointerCapture(e.pointerId)
@@ -426,7 +460,10 @@ export function Sketch({visible,tool,setTool,extrude,busy,documentName,historyRe
         if(tool==='select'){
           const id=(e.target as Element).closest('[data-sketch-index]')?.getAttribute('data-sketch-index')
           if(relation&&id!=null)applyRelation(relation,Number(id))
-          else select(id==null?null:Number(id))
+          else{
+            select(id==null?null:Number(id))
+            pickReferenceIndex(id==null?null:Number(id),e.ctrlKey||e.metaKey||e.shiftKey)
+          }
           return
         }
         const p=position(e)
@@ -456,12 +493,17 @@ export function Sketch({visible,tool,setTool,extrude,busy,documentName,historyRe
       {(tool==='select'||projection)&&<g fill="none" stroke="transparent" strokeWidth="6" style={{cursor:'pointer'}}>
         {items.map((item,i)=><g key={i} data-sketch-index={i}>{geometry(item)}</g>)}
       </g>}
+      {referenceIds.filter(i=>i!==selected).map(i=>items[i]&&<g key={i} fill="none" strokeWidth="1.5" stroke="#6599e3" pointerEvents="none">{geometry(items[i])}</g>)}
       {chosen&&<g fill="none" strokeWidth="1.5" stroke="#6599e3" pointerEvents="none">{geometry(chosen)}</g>}
       {!!pending.length&&<g stroke="currentColor" fill="none" strokeWidth=".8" opacity=".75">{geometry({tool,points:[...pending,cursor],sides})}</g>}
       {!pointer.alt&&targets.some(p=>p[0]===cursor[0]&&p[1]===cursor[1])&&<rect
         x={cursor[0]-frame.w/150} y={cursor[1]-frame.w/150} width={frame.w/75} height={frame.w/75}
         fill="none" stroke="currentColor" strokeWidth={frame.w/700} pointerEvents="none"/>}
     </svg>
+    {referenceMenu&&<div className="sc-reference-menu" style={{left:referenceMenu.x,top:referenceMenu.y}} onPointerDown={e=>e.stopPropagation()}>
+      <button disabled={!referenceIds.length||referencing} onClick={()=>void addToChat()}>添加所选图元到对话 ({referenceIds.length})</button>
+      <button disabled={!items.length||referencing} onClick={()=>void addToChat(true)}>引用整个草图</button>
+    </div>}
     <aside className="sc-sketch-panel" aria-label="草图属性">
     <div className="sc-sketch-heading">{(editing&&last)||(dimension&&canDimension)||editAction||saveOpen?'任务':'草图 · XY'}</div>
     {projection?<div className="sc-extrude">
@@ -510,6 +552,8 @@ export function Sketch({visible,tool,setTool,extrude,busy,documentName,historyRe
       {tool==='polygon'&&<label>边数<input type="number" min="3" max="64" step="1" value={sides} onChange={e=>{
         const n=e.target.valueAsNumber;if(Number.isInteger(n)&&n>=3&&n<=64)setSides(n)
       }}/></label>}
+      <button disabled={!referenceIds.length||referencing} onClick={()=>void addToChat()}>添加到对话{referenceIds.length?' ('+referenceIds.length+')':''}</button>
+      {referenceNotice&&<small role="status">{referenceNotice}</small>}
       {canDimension&&<button title="Tab" onClick={beginDimension}>尺寸</button>}
       {chosen&&['line','circle'].includes(chosen.tool)&&<select className="sc-constraint" aria-label="几何约束" value={relation??''} onChange={e=>pickRelation(e.target.value)}>
         <option value="">{chosen.links?.length?chosen.links.map(l=>relations[l.kind]).join(' · '):'约束'}</option>

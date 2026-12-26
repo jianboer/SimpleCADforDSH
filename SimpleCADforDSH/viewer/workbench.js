@@ -1,5 +1,6 @@
 import { displacement, renderProperties } from './measure.js'
 import { bodyPreview } from './body-preview.js'
+import { updateReferenceSelection,vertexReference } from './reference-selection.js'
 import { createNavigation } from './navigation.js'
 import { createWorldAxes } from './world-axes.js'
 import { CAD_LOOK, isDefaultGlbMaterial } from './appearance.js'
@@ -194,6 +195,8 @@ function showBody(key) {
 }
 
 function setPickMode(mode) {
+  referenceSelection=[]
+  renderReferenceSelection()
   pickMode = mode
   showBody(null)
   clearDistance()
@@ -213,15 +216,12 @@ function pickVertex(x,y) {
   if (!modelRoot || !renderer) return null
   const rect = renderer.domElement.getBoundingClientRect()
   let best = null, distance = 12
-  for (const edge of faceTopology?.edges || []) {
-    const points = edge.points
-    if (!points?.length) continue
-    for (const point of [points[0],points.at(-1)]) {
-      const screen = projectPoint(point,rect)
-      if (!screen) continue
-      const d = Math.hypot(x-screen[0],y-screen[1])
-      if (d < distance) { best = point; distance = d }
-    }
+  const candidates=(faceTopology?.vertices||[]).map(v=>v.point)
+  for(const point of candidates){
+    const screen=projectPoint(point,rect)
+    if(!screen)continue
+    const d=Math.hypot(x-screen[0],y-screen[1])
+    if(d<distance){best=point;distance=d}
   }
   if (!vertexMarker) {
     vertexMarker = new THREE.Points(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3()]),
@@ -237,6 +237,81 @@ let showGrid = false
 let envelope = null
 let faceTopology = null
 let facePickGroup = null
+let referenceSelection=[]
+let referenceOverlay
+let referenceMenu
+function clearReferenceOverlay(){
+  if(!referenceOverlay)return
+  referenceOverlay.removeFromParent()
+  referenceOverlay.traverse(obj=>{
+    obj.material?.dispose()
+    if(obj.userData.ownedGeometry)obj.geometry.dispose()
+  })
+  referenceOverlay=null
+}
+function renderReferenceSelection(){
+  const button=document.getElementById('quote-selection')
+  button.disabled=!referenceSelection.length
+  button.textContent=referenceSelection.length?'添加到对话 ('+referenceSelection.length+')':'添加到对话'
+  clearReferenceOverlay()
+  if(!scene||!modelRoot)return
+  referenceOverlay=new THREE.Group()
+  for(const entry of referenceSelection){
+    if(entry.kind==='face'||entry.kind==='body'){
+      const faces=faceClusters.filter(f=>entry.kind==='face'?f.id===entry.id:(faceTopology?.faces?.[f.id]?.body||'@main')===entry.id)
+      for(const face of faces){
+        if(!face.geometry)continue
+        const m=new THREE.Mesh(face.geometry,new THREE.MeshBasicMaterial({color:0x609aff,transparent:true,opacity:.22,side:THREE.DoubleSide,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1}))
+        m.raycast=()=>{}
+        referenceOverlay.add(m)
+      }
+    }else if(entry.kind==='edge'){
+      const edge=faceTopology?.edges?.find(e=>e.id===entry.id)
+      if(!edge)continue
+      const points=edge.points.map(p=>modelRoot.localToWorld(new THREE.Vector3(...p)))
+      const line=new THREE.Line(new THREE.BufferGeometry().setFromPoints(points),new THREE.LineBasicMaterial({color:0x609aff,depthTest:false,transparent:true}))
+      line.userData.ownedGeometry=true;line.raycast=()=>{};referenceOverlay.add(line)
+    }else if(entry.kind==='vertex'){
+      const v=faceTopology?.vertices?.find(v=>v.id===entry.id)
+      if(!v)continue
+      const point=modelRoot.localToWorld(new THREE.Vector3(...v.point))
+      const mark=new THREE.Points(new THREE.BufferGeometry().setFromPoints([point]),new THREE.PointsMaterial({color:0x609aff,size:8,sizeAttenuation:false,depthTest:false}))
+      mark.userData.ownedGeometry=true;mark.raycast=()=>{};referenceOverlay.add(mark)
+    }
+  }
+  scene.add(referenceOverlay)
+}
+function chooseReference(entry,event){
+  referenceSelection=updateReferenceSelection(referenceSelection,entry,Boolean(event?.ctrlKey||event?.metaKey||event?.shiftKey))
+  renderReferenceSelection()
+}
+function sendReference(whole=false){
+  const selection=whole?[{kind:'document',id:name}]:referenceSelection
+  if(!name||!selection.length){setStatus('请先选择几何对象','error');return}
+  window.parent.postMessage({type:'simplecad:reference',payload:{source:'model',name,revision:documentRevision,selection}},location.origin)
+  referenceMenu?.remove()
+}
+function openReferenceMenu(event){
+  event.preventDefault()
+  referenceMenu?.remove()
+  const menu=document.createElement('div')
+  menu.className='cad-reference-menu'
+  menu.style.left=Math.max(0,Math.min(event.clientX,innerWidth-205))+'px'
+  menu.style.top=Math.max(0,Math.min(event.clientY,innerHeight-100))+'px'
+  const selectedButton=document.createElement('button')
+  selectedButton.textContent='添加所选对象到对话'+(referenceSelection.length?' ('+referenceSelection.length+')':'')
+  selectedButton.disabled=!referenceSelection.length
+  selectedButton.onclick=()=>sendReference()
+  const docButton=document.createElement('button')
+  docButton.textContent='引用整个文档';docButton.disabled=!name
+  docButton.onclick=()=>sendReference(true)
+  menu.append(selectedButton,docButton)
+  document.body.append(menu);referenceMenu=menu
+}
+document.addEventListener('pointerdown',event=>{
+  if(referenceMenu&&!referenceMenu.contains(event.target)){referenceMenu.remove();referenceMenu=null}
+})
+document.addEventListener('keydown',event=>{if(event.key==='Escape')referenceMenu?.remove()})
 let documentRevision
 let featureModel = null
 let hasFeatureModel = false
@@ -444,12 +519,14 @@ function renderBodies() {
   if (panel.hidden) return
   panel.querySelector('summary').textContent = '实体 ('+(bodies.length+1)+')'
   const rows = document.getElementById('body-rows')
-  rows.innerHTML = '<div class="body-row"><strong>主体</strong><span>基体</span></div>'
+  rows.innerHTML = '<div class="body-row" data-body-reference="@main"><strong>主体</strong><span>基体</span></div>'
   for (const [id,label] of bodies) {
     const row = document.createElement('div')
     row.className = 'body-row'
+    row.dataset.bodyReference=id
     row.innerHTML = '<button type="button">'+esc(label)+'</button><button type="button">移动</button><button type="button">布尔…</button>'
-    row.firstElementChild.onclick = ()=>{
+    row.firstElementChild.onclick = (event)=>{
+      chooseReference({kind:'body',id},event)
       const feature=featureModel.find(f=>f.id===id.split(':')[0])
       if(feature)openFeatureForm(feature.type,feature)
     }
@@ -1479,7 +1556,25 @@ function ensureScene() {
       renderer.domElement.style.cursor = (fid !== null) ? 'pointer' : ''
     })
   })
+  renderer.domElement.addEventListener('contextmenu',event=>{
+    event.preventDefault()
+    if(Math.hypot(event.clientX-down.x,event.clientY-down.y)>5)return
+    if(!referenceSelection.length){
+      if(pickMode==='edge'){
+        const id=pickEdgeAt(event.clientX,event.clientY)
+        if(id!==null)chooseReference({kind:'edge',id})
+      }else if(pickMode==='vertex'){
+        const entry=vertexReference(faceTopology,pickVertex(event.clientX,event.clientY))
+        if(entry)chooseReference(entry)
+      }else{
+        const id=pickAt(event.clientX,event.clientY)
+        if(id!==null)chooseReference(pickMode==='body'?{kind:'body',id:faceTopology?.faces?.[id]?.body||'@main'}:{kind:'face',id})
+      }
+    }
+    openReferenceMenu(event)
+  })
   renderer.domElement.addEventListener('pointerup', (event) => {
+    if(event.button!==0)return
     if (Math.hypot(event.clientX - down.x, event.clientY - down.y) > 5) return
     if (Date.now() - down.at > 500) return
     if (pickMode === 'distance') {
@@ -1490,6 +1585,7 @@ function ensureScene() {
     if (pickMode === 'vertex') {
       const point = pickVertex(event.clientX,event.clientY)
       pinnedVertex = point
+      chooseReference(vertexReference(faceTopology,point),event)
       if (point) {
         setStatus('顶点  ('+point.join(', ')+') mm','')
         if (activeFeature?.type === 'hole') {
@@ -1503,13 +1599,15 @@ function ensureScene() {
       const edgeId = pickEdgeAt(event.clientX, event.clientY)
       if (edgeId !== null) {
         toggleSelectedEdge(edgeId)
-      }
+        chooseReference({kind:'edge',id:edgeId},event)
+      }else chooseReference(null,event)
       return
     }
     const fid = pick(event)
     if (pickMode === 'body') {
       clearSelect()
       const key = fid===null ? null : faceTopology?.faces?.[fid]?.body || '@main'
+      chooseReference(key?{kind:'body',id:key}:null,event)
       if(key && activeFeature?.type==='boolean' && activeFeature.pickStep){
         const form=activeFeature.form
         if(activeFeature.pickStep==='target'){
@@ -1537,6 +1635,7 @@ function ensureScene() {
       }
       return
     }
+    chooseReference(fid===null?null:{kind:'face',id:fid},event)
     if (fid === null) { clearSelect(); return }
     selectFace(fid)
   })
@@ -1609,6 +1708,9 @@ async function loadParams(token) {
   renderProperties(topology?.facts)
   clearDistance()
   hasFeatureModel = Boolean(modelInfo?.editable ?? modelInfo?.hasModel)
+  referenceSelection=[]
+  renderReferenceSelection()
+  referenceMenu?.remove()
   documentRevision=modelInfo?.revision
   featureModel = hasFeatureModel && Array.isArray(modelInfo.features) ? modelInfo.features : null
   canUndo = Boolean(modelInfo?.canUndo)
@@ -1721,12 +1823,23 @@ paramList.addEventListener('click', (event) => {
   selectParam(row.dataset.feature)
 })
 
+document.getElementById('quote-selection').addEventListener('click',()=>sendReference())
+document.getElementById('sheet').addEventListener('contextmenu',event=>{
+  const feature=event.target.closest('[data-feature-id]')
+  const body=event.target.closest('[data-body-reference]')
+  const face=event.target.closest('[data-face]')
+  if(!feature&&!body&&!face)return
+  const entry=feature?{kind:'feature',id:feature.dataset.featureId}:body?{kind:'body',id:body.dataset.bodyReference}:{kind:'face',id:Number(face.dataset.face)}
+  if(!referenceSelection.some(e=>e.kind===entry.kind&&e.id===entry.id))chooseReference(entry,event)
+  openReferenceMenu(event)
+})
 const treeBox = document.getElementById('tree')
 if (treeBox) treeBox.addEventListener('click', (event) => {
   const featureRow = event.target.closest('[data-feature-id]')
   if (featureRow) {
     const feature = (featureModel || []).find((item) => item.id === featureRow.dataset.featureId)
     if (feature) {
+      chooseReference({kind:'feature',id:feature.id},event)
       if (feature.type === 'base') {
         setStatus('基体来自原模型，可通过尺寸面板修改参数', '')
         return
@@ -1738,7 +1851,7 @@ if (treeBox) treeBox.addEventListener('click', (event) => {
   const row = event.target.closest('[data-face]')
   if (!row) return
   const fid = Number(row.dataset.face)
-  if (Number.isFinite(fid)) selectFace(fid)
+  if (Number.isFinite(fid)) {chooseReference({kind:'face',id:fid},event);selectFace(fid)}
 })
 
 let scaleTimer = 0

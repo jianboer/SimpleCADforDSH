@@ -481,8 +481,8 @@ def cmd_params(stem_or_path: str) -> dict:
 
 
 def _document_revision(stem):
-    paths = [MODELS / (stem + suffix) for suffix in (".model.json", ".step.py", ".step")]
-    return "|".join(str(p.stat().st_mtime_ns) if p.is_file() else "-" for p in paths)
+    paths = [MODELS / (stem + suffix) for suffix in (".model.json", ".step.py", ".step", ".glb", ".topology.json")]
+    return "|".join(f"{p.stat().st_mtime_ns}:{p.stat().st_size}" if p.is_file() else "-" for p in paths)
 
 
 def _model_response(stem: str, result: dict, model: dict, history: dict) -> dict:
@@ -574,6 +574,13 @@ def cmd_model(action: str, name: str, payload: dict | None = None) -> dict:
 def _model_action(action, stem, payload):
     if action == "get":
         model = features.load_model(MODELS, stem)
+        step=MODELS/f"{stem}.step"
+        topology=MODELS/f"{stem}.topology.json"
+        data=_load_sidecar(topology)
+        if step.is_file() and "vertices" not in data:
+            from build123d import import_step
+            shape=features.evaluate_model(model,models_dir=MODELS) if model else import_step(str(step))
+            _write_topology_sidecar(shape,stem)
         history = features.load_history(MODELS, stem)
         editable = (
             model is not None
@@ -997,6 +1004,12 @@ def _write_topology_sidecar(shape, stem: str, counts=None) -> None:
         ranges.append({"id": i, "start": cursor, "count": count})
         cursor += count
         faces.append({"id": i, "body": owners.get(face, "@main"), "localIndex": local_faces.get(face,i), "type": ftype, "normal": nrm, "area": round(area, 4), "centroid": [round(x, 4) for x in ctr]})
+    vertex_owners={}
+    for key,child in zip(getattr(shape,"document_ids",[]),getattr(shape,"children",[])):
+        vertex_owners.update((v,(key,i)) for i,v in enumerate(child.vertices()))
+    vertices=[{"id":i,"body":vertex_owners.get(v,("@main",i))[0],
+        "localIndex":vertex_owners.get(v,("@main",i))[1],
+        "point":[float(v.X),float(v.Y),float(v.Z)]} for i,v in enumerate(shape.vertices())]
     edges = []
     try:
         edge_list = shape.edges()
@@ -1025,7 +1038,7 @@ def _write_topology_sidecar(shape, stem: str, counts=None) -> None:
             record["radius"] = round(float(edge.radius), 6)
         edges.append(record)
     (MODELS / f"{stem}.topology.json").write_text(
-        _json.dumps({"name": stem, "facts": _shape_facts(shape), "faces": faces, "edges": edges, "ranges": ranges, "triangleCount": cursor}, ensure_ascii=False, indent=2) + "\n",
+        _json.dumps({"name": stem, "facts": _shape_facts(shape), "faces": faces, "edges": edges, "vertices":vertices, "ranges": ranges, "triangleCount": cursor}, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
     )
 

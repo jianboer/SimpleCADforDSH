@@ -1,3 +1,4 @@
+import { resolveReference } from './references.js'
 import { designTool } from './design.js'
 import { createActivity } from './activity.js'
 /**
@@ -113,6 +114,14 @@ export function apply(ctx) {
     workerJob,
   })
 
+  register({
+    name:'simplecadfordsh_resolve_reference',
+    description:'Resolve a CAD geometry quote ID from the user message. Always call before using referenced geometry. Check valid/editable/status and document revision. Stale references require user reselection; snapshot_only drafts are read-only historical input. Contains precise face/edge/vertex/body/feature or 2D sketch data in mm.',
+    parameters:{type:'object',required:['id'],properties:{id:{type:'string'},sessionId:{type:'string'}}},
+    async execute(args){
+      return resolveReference({modelsDir:join(PROJECT_ROOT,'models'),projectRoot:PROJECT_ROOT},args.id,args.sessionId)
+    },
+  })
   register({
     name: 'simplecadfordsh_brief',
     description:
@@ -587,6 +596,8 @@ export function apply(ctx) {
             + 'fillet {radius, edges}; chamfer {distance, edges}; linear {count,axis,pitch}; polar {count,axis,angle,x,y,z}; shell {face,thickness}; pocket {shape:box|cylinder|ellipse|polygon,x,y,z,length,width,diameter,vertices,height,direction,through}. Set sketched:true on a body for extrusion or revolve:X|Y with angle. Patterns, pockets and move/rotate/scale/mirror accept optional target body id. move {x,y,z}; rotate {axis:X|Y|Z,angle} in degrees; scale {factor} about world origin; mirror {plane:XY|XZ|YZ}.',
         },
         feature_id: { type: 'string', description: 'Existing feature id for update/remove.' },
+        reference_id: { type: 'string', description: 'Geometry quote ID. Resolve first; validates document and revision before mutation. Use body/localIndex from resolved topology for feature parameters.' },
+        revision: { type: 'string', description: 'Expected document revision; rejects concurrent edits.' },
       },
     },
     output: outputSchema(['ok', 'name', 'features'], {
@@ -600,8 +611,16 @@ export function apply(ctx) {
     }),
     timeoutMs: 180000,
     async execute(args, exec) {
+      let revision=args.revision
+      if(args.reference_id){
+        const ref=resolveReference({modelsDir:join(PROJECT_ROOT,'models'),projectRoot:PROJECT_ROOT},args.reference_id)
+        if(!ref.valid||!ref.editable||ref.source!=='model'||ref.name!==args.name)
+          throw Error('引用已失效、只读或属于其他文档，请重新选择对象')
+        revision=ref.revision
+      }
       const result = await workerJob({
         cmd: 'model',
+        revision,
         action: String(args.action),
         name: String(args.name),
         feature: args.feature,

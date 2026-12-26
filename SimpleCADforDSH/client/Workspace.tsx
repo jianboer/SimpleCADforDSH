@@ -1,3 +1,4 @@
+import { quoteGeometry } from './references.ts'
 import { Design } from './Design.tsx'
 import { useTheme } from './useTheme.ts'
 import * as React from 'react'
@@ -45,6 +46,10 @@ export function Workspace() {
     function onMessage(event:MessageEvent) {
       if (event.origin !== window.location.origin || event.source !== iframeRef.current?.contentWindow) return
       const data = event.data
+      if(data?.type==='simplecad:reference'){
+        quoteGeometry(data.payload).then(notify).catch(e=>notify(e.message))
+        return
+      }
       if(data?.type==='simplecad:save'){
         window.dispatchEvent(new KeyboardEvent('keydown',{key:'s',ctrlKey:true,shiftKey:Boolean(data.as)}))
         return

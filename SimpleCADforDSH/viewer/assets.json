@@ -11,6 +11,7 @@
   "features.js": "features.js",
   "selection.js": "selection.js",
   "measure.js": "measure.js",
+  "reference-selection.js": "reference-selection.js",
   "geometry.js": "geometry.js",
   "world-axes.js": "world-axes.js",
   "navigation.js": "navigation.js"

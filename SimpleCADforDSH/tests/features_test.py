@@ -131,6 +131,7 @@ def check_commands(holed):
             assert key in script
         topo = cad.json.loads((cad.MODELS / "plate.topology.json").read_text(encoding="utf-8"))
         assert topo["faces"] and topo["edges"] and topo["edges"][0]["points"]
+        assert topo["vertices"] and len(topo["vertices"][0]["point"])==3
         assert topo["facts"]["volume_mm3"] > 0
         assert any(e.get("radius",0)>0 for e in topo["edges"])
         assert cad.cmd_model("get", "plate")["canUndo"] is False
