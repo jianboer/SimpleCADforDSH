@@ -27,3 +27,4 @@ __pycache__/
 Thumbs.db
 /node_modules/
 /.dsh-runtime/
+/.dsh-workspace-test/
