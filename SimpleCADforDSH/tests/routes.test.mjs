@@ -1,3 +1,4 @@
+import {modelFile} from '../host/model-paths.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
@@ -45,7 +46,7 @@ async function makeServer(t, overrides = {}) {
 test('blocks workspace escape and invalid model deletes', async (t) => {
   const { root, modelsDir, base } = await makeServer(t)
   writeFileSync(join(root, 'secret.step'), 'secret')
-  writeFileSync(join(modelsDir, 'part.step'), 'part')
+  writeFileSync(modelFile(modelsDir, 'part.step'), 'part')
   for (const rel of ['../secret.step', '../../secret.step']) {
     const download = await fetch(`${base}/download?path=${encodeURIComponent(rel)}`)
     assert.equal(download.status, 404)
@@ -60,30 +61,30 @@ test('blocks workspace escape and invalid model deletes', async (t) => {
   })
   assert.equal(badName.status, 400)
   assert.ok(existsSync(join(root, 'secret.step')))
-  assert.ok(existsSync(join(modelsDir, 'part.step')))
+  assert.ok(existsSync(modelFile(modelsDir, 'part.step')))
 })
 
 test('validates uploads and protects existing models from overwrite', async (t) => {
   const { modelsDir, base } = await makeServer(t)
   const badGlb = await fetch(`${base}/import?name=bad&kind=glb`, { method: 'POST', body: Buffer.from('not a glb') })
   assert.equal(badGlb.status, 400)
-  assert.equal(existsSync(join(modelsDir, 'bad.glb')), false)
+  assert.equal(existsSync(modelFile(modelsDir, 'bad.glb')), false)
 
   const badKind = await fetch(`${base}/import?name=bad&kind=zip`, { method: 'POST', body: GLB })
   assert.equal(badKind.status, 400)
 
   const created = await fetch(`${base}/import?name=good&kind=glb`, { method: 'POST', body: GLB })
   assert.equal(created.status, 200)
-  assert.deepEqual(readFileSync(join(modelsDir, 'good.glb')), GLB)
+  assert.deepEqual(readFileSync(modelFile(modelsDir, 'good.glb')), GLB)
 
   const changed = Buffer.concat([GLB, Buffer.from('changed')])
   const conflict = await fetch(`${base}/import?name=good&kind=glb`, { method: 'POST', body: changed })
   assert.equal(conflict.status, 409)
-  assert.deepEqual(readFileSync(join(modelsDir, 'good.glb')), GLB)
+  assert.deepEqual(readFileSync(modelFile(modelsDir, 'good.glb')), GLB)
 
   const replaced = await fetch(`${base}/import?name=good&kind=glb&overwrite=1`, { method: 'POST', body: changed })
   assert.equal(replaced.status, 200)
-  assert.deepEqual(readFileSync(join(modelsDir, 'good.glb')), changed)
+  assert.deepEqual(readFileSync(modelFile(modelsDir, 'good.glb')), changed)
 
   const badRefName = await fetch(`${base}/ref?name=../os`, { method: 'POST', body: Buffer.from('x') })
   assert.equal(badRefName.status, 400)
@@ -198,16 +199,16 @@ test('delegates STEP import to the worker and cleans up the temp file', async (t
 })
 test('save-as creates independent artifacts and preserves imported base references', async t=>{
   const {modelsDir,base}=await makeServer(t)
-  writeFileSync(join(modelsDir,'part.step'),'step')
-  writeFileSync(join(modelsDir,'part.glb'),GLB)
-  writeFileSync(join(modelsDir,'.part.base.step'),'base')
-  writeFileSync(join(modelsDir,'part.model.json'),JSON.stringify({name:'part',features:[{params:{step:'.part.base.step'}}]}))
+  writeFileSync(modelFile(modelsDir,'part.step'),'step')
+  writeFileSync(modelFile(modelsDir,'part.glb'),GLB)
+  writeFileSync(modelFile(modelsDir,'.part.base.step'),'base')
+  writeFileSync(modelFile(modelsDir,'part.model.json'),JSON.stringify({name:'part',features:[{params:{step:'.part.base.step'}}]}))
   const save=target=>fetch(base+'/save',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({name:'part',target})})
   assert.equal((await save('copy')).status,200)
-  const model=JSON.parse(readFileSync(join(modelsDir,'copy.model.json'),'utf8'))
+  const model=JSON.parse(readFileSync(modelFile(modelsDir,'copy.model.json'),'utf8'))
   assert.equal(model.name,'copy')
   assert.equal(model.features[0].params.step,'.copy.base.step')
-  assert.equal(readFileSync(join(modelsDir,'.copy.base.step'),'utf8'),'base')
+  assert.equal(readFileSync(modelFile(modelsDir,'.copy.base.step'),'utf8'),'base')
   assert.equal((await save('copy')).status,400)
   assert.equal((await save('part')).status,200)
 })

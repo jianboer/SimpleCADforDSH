@@ -1,3 +1,4 @@
+import {modelFile} from './model-paths.js'
 import {createHash,randomUUID} from 'node:crypto'
 import {existsSync,readFileSync,statSync} from 'node:fs'
 import {join} from 'node:path'
@@ -7,14 +8,14 @@ const validName=name=>typeof name==='string'&&/^[\p{L}\p{N}_-]{1,64}$/u.test(nam
 const read=file=>JSON.parse(readFileSync(file,'utf8'))
 const stamp=file=>{if(!existsSync(file))return '-';const stat=statSync(file,{bigint:true});return stat.mtimeNs+':'+stat.size}
 export function referenceRevision(dir,name,sketch=false){
-  return sketch?stamp(join(dir,name+'.sketch.json')):
-    ['.model.json','.step.py','.step','.glb','.topology.json'].map(ext=>stamp(join(dir,name+ext))).join('|')
+  return sketch?stamp(modelFile(dir,name+'.sketch.json')):
+    ['.model.json','.step.py','.step','.glb','.topology.json'].map(ext=>stamp(modelFile(dir,name+ext))).join('|')
 }
 function fingerprint(dir,name,sketch){
   const hash=createHash('sha256')
   for(const ext of sketch?['.sketch.json']:['.model.json','.step.py','.step','.glb','.topology.json']){
     hash.update(ext)
-    const file=join(dir,name+ext)
+    const file=modelFile(dir,name+ext)
     hash.update(existsSync(file)?readFileSync(file):'<missing>')
   }
   return hash.digest('hex')
@@ -61,8 +62,8 @@ export function createReference(paths,payload){
     revision=referenceRevision(modelsDir,name)
     if(revision==='-|-|-|-|-')throw Error('模型已不存在')
     if(payload.revision!==revision)throw Error('模型已改变，请重新选择对象后引用')
-    const topo=existsSync(join(modelsDir,name+'.topology.json'))?read(join(modelsDir,name+'.topology.json')):{}
-    const model=existsSync(join(modelsDir,name+'.model.json'))?read(join(modelsDir,name+'.model.json')):{features:[]}
+    const topo=existsSync(modelFile(modelsDir,name+'.topology.json'))?read(modelFile(modelsDir,name+'.topology.json')):{}
+    const model=existsSync(modelFile(modelsDir,name+'.model.json'))?read(modelFile(modelsDir,name+'.model.json')):{features:[]}
     entities=selected.map(s=>{
       let geometry
       if(s.kind==='document')geometry={facts:topo.facts,features:model.features}
@@ -79,7 +80,7 @@ export function createReference(paths,payload){
     })
   }else{
     const items=cleanSketch(payload.items)
-    const file=validName(name)?join(modelsDir,name+'.sketch.json'):null
+    const file=validName(name)?modelFile(modelsDir,name+'.sketch.json'):null
     const saved=file&&existsSync(file)?read(file):null
     snapshotOnly=!saved||JSON.stringify(cleanSketch(saved.items))!==JSON.stringify(items)
     revision=snapshotOnly?'draft:'+randomUUID():referenceRevision(modelsDir,name,true)
@@ -105,7 +106,7 @@ export function resolveReference(paths,reference,sessionId){
   const snapshot=structuredClone(reference)
   if(sessionId&&snapshot.sessionId!==sessionId)throw Error('引用不属于当前会话')
   const valid=snapshot.snapshotOnly||referenceRevision(paths.modelsDir,snapshot.name,snapshot.source==='sketch')===snapshot.revision&&fingerprint(paths.modelsDir,snapshot.name,snapshot.source==='sketch')===snapshot.contentHash
-  const hasEditableGeometry=snapshot.source==='sketch'||['.step','.step.py','.model.json'].some(ext=>existsSync(join(paths.modelsDir,snapshot.name+ext)))
+  const hasEditableGeometry=snapshot.source==='sketch'||['.step','.step.py','.model.json'].some(ext=>existsSync(modelFile(paths.modelsDir,snapshot.name+ext)))
   return {...snapshot,ok:true,valid,editable:valid&&!snapshot.snapshotOnly&&hasEditableGeometry,
     status:!valid?'stale':snapshot.snapshotOnly?'snapshot_only':'current',
     instruction:!valid?'文档已修改或删除。只能用此快照了解历史意图，修改前请用户重新选择引用。':

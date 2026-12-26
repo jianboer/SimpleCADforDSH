@@ -110,7 +110,7 @@ export function apply(ctx) {
     ctx.skills.register({name,description,content:raw.slice(header[0].length).trim(),
       source:'bundled',resourceBase:{kind:'directory',path:directory},path})
   }
-  const activity = createActivity()
+  const activity = createActivity(join(PROJECT_ROOT, 'models'))
   const worker = createCadWorker({ pythonBin: pythonBin(), cli: CLI, cwd: PROJECT_ROOT })
   const workerJob = worker.job
   const register = tool => ctx.tools.register(activity.track(tool))

@@ -9,7 +9,7 @@ import { nearestEdge } from './selection.js'
 import { fitDistance, triangleArea, faceKeyFromTriangle } from './geometry.js'
 import { PARAM_ORDER, PARAM_LABELS, normalizeCatalog, dimensionRows } from './catalog.js'
 import * as THREE from 'three'
-import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
+import { TrackballControls } from 'three/addons/controls/TrackballControls.js'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 
 const FEATURES = {
@@ -1462,18 +1462,12 @@ function ensureScene() {
   view.insertBefore(renderer.domElement, status)
   renderer.domElement.style.touchAction = 'none'
   renderer.domElement.style.userSelect = 'none'
-  controls = new OrbitControls(camera, renderer.domElement)
-  controls.enableDamping = true
-  controls.dampingFactor = 0.1
-  controls.enableRotate = true
-  controls.enablePan = true
-  controls.enableZoom = true
+  controls = new TrackballControls(camera, renderer.domElement)
+  controls.staticMoving = true
+  controls.keys = []
   controls.rotateSpeed = 1
   controls.panSpeed = 1.35
   controls.zoomSpeed = 1
-  if ('zoomToCursor' in controls) controls.zoomToCursor = true
-  controls.minPolarAngle = 0
-  controls.maxPolarAngle = Math.PI
   // FreeCAD-style rig: the key light rides with the camera (headlight), so the
   // side facing the user is always lit; a sky/ground fill keeps grazing faces
   // readable instead of black. Lights are camera children, hence the scene.add.
@@ -1498,10 +1492,12 @@ function ensureScene() {
     }
     camera.updateProjectionMatrix()
     renderer.setSize(w, h, false)
+    controls.handleResize()
   }
   resize()
   new ResizeObserver(resize).observe(view)
   renderer.domElement.addEventListener('pointerdown', (event) => {
+    controls.handleResize()
     down.x = event.clientX
     down.y = event.clientY
     down.at = Date.now()

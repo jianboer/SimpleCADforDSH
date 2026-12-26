@@ -226,3 +226,10 @@
 .sc-reference-menu { position:fixed; z-index:1000; min-width:200px; display:flex; flex-direction:column; padding:4px; background:var(--sc-bg); color:var(--sc-text); border:1px solid var(--sc-border); border-radius:6px; box-shadow:0 5px 18px #0003 }
 .sc-reference-menu button { text-align:left; padding:8px 10px }
 .sc-reference-menu button:disabled { opacity:.4 }
+.sc-content section.sc-part-row { padding:12px 10px; border-radius:0; }
+.sc-content section.sc-part-row>button { display:block; width:100%; padding:0; min-height:24px; font-size:13px; font-weight:500; line-height:1.5; background:transparent; border:0; }
+.sc-part-category { display:block; margin-top:3px; font-size:11px; color:var(--sc-muted); }
+.sc-content section.sc-part-row .sc-files { justify-content:flex-start; padding:5px 0 0; gap:12px; flex-wrap:nowrap; }
+.sc-part-row .sc-files a { font-size:11px; text-decoration:none; white-space:nowrap; }
+.sc-part-row .sc-files .sc-part-delete { margin-left:auto; padding:0 4px; min-height:24px; font-size:11px; border:0; background:transparent; color:var(--sc-muted); }
+.sc-part-row .sc-files .sc-part-delete:hover { color:var(--sc-fg); background:var(--sc-hover); }

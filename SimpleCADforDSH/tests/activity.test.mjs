@@ -1,6 +1,22 @@
 ﻿import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createActivity } from '../host/activity.js'
+import {mkdtempSync,readFileSync,rmSync} from 'node:fs'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
+
+test('per-model operation history survives restart and isolates models',async t=>{
+  const root=mkdtempSync(join(tmpdir(),'cad-history-'))
+  t.after(()=>rmSync(root,{recursive:true,force:true}))
+  const activity=createActivity(root)
+  await activity.track({name:'gen',execute:async()=>({ok:true})}).execute({name:'plate',source:'not stored'})
+  await assert.rejects(activity.track({name:'edit',execute:async()=>{throw Error('bad geometry')}}).execute({name:'plate'}))
+  const restored=createActivity(root)
+  assert.equal(restored.list('plate').length,2)
+  assert.equal(restored.list('plate')[0].error,'bad geometry')
+  assert.equal(restored.list('other').length,0)
+  assert.ok(!readFileSync(join(root,'plate','agent.jsonl'),'utf8').includes('not stored'))
+})
 
 test('Agent history distinguishes execution and geometry checks without storing source', async () => {
   const {track,events} = createActivity()

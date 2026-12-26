@@ -1,16 +1,16 @@
-﻿import * as React from 'react'
+import * as React from 'react'
 import { labels } from './model.ts'
 import { base } from './api.ts'
 
-type Task = {id:number, tool:string, name:string, state:'running'|'done'|'error', time:number, pass?:boolean}
-export function Activity({select}:{select:(name:string)=>void}) {
+type Task = {id:string|number, tool:string, name:string, state:'running'|'done'|'error', time:number, pass?:boolean}
+export function Activity({select,name}:{select:(name:string)=>void,name?:string}) {
   const [tasks,setTasks] = React.useState<Task[]>([])
   const [offline,setOffline] = React.useState(false)
   React.useEffect(()=>{
     const controller = new AbortController()
     async function read() {
       try {
-        const result = await fetch(base+'/activity',{signal:controller.signal,cache:'no-store'})
+        const result = await fetch(base+'/activity'+(name?'?name='+encodeURIComponent(name):''),{signal:controller.signal,cache:'no-store'})
         if(!result.ok) throw Error()
         setTasks(await result.json())
         setOffline(false)
@@ -19,7 +19,7 @@ export function Activity({select}:{select:(name:string)=>void}) {
     read()
     const timer = setInterval(read,2000)
     return ()=>{controller.abort();clearInterval(timer)}
-  },[])
+  },[name])
   return <nav aria-label="Agent 操作记录">
     <b>Agent 操作记录</b>
     {offline ? <p>暂时无法读取记录。</p> : !tasks.length && <p>在左侧对话中提交设计要求，工具执行记录会显示在这里。</p>}

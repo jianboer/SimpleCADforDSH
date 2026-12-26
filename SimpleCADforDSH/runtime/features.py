@@ -10,6 +10,7 @@ so a failed edit leaves the previous model intact.
 
 from __future__ import annotations
 
+from model_paths import model_file
 import topology_refs
 import operations
 import copy
@@ -31,11 +32,11 @@ MODELS_DIR = Path(__file__).resolve().parents[1] / "models"
 
 
 def model_path(models_dir: Path, stem: str) -> Path:
-    return Path(models_dir) / f"{stem}.model.json"
+    return model_file(models_dir, f"{stem}.model.json")
 
 
 def history_path(models_dir: Path, stem: str) -> Path:
-    return Path(models_dir) / f"{stem}.history.json"
+    return model_file(models_dir, f"{stem}.history.json")
 
 
 def load_model(models_dir: Path, stem: str) -> dict[str, Any] | None:
@@ -695,7 +696,7 @@ def evaluate_model(model: dict[str, Any], models_dir: Path | None = None):
     source = render_script(prepared)
     base_dir = Path(models_dir) if models_dir is not None else MODELS_DIR
     script_name = f"{prepared.get('name') or 'model'}.step.py"
-    namespace: dict[str, Any] = {"__name__": "simplecadfordsh_feature_model", "__file__": str(base_dir / script_name)}
+    namespace: dict[str, Any] = {"__name__": "simplecadfordsh_feature_model", "__file__": str(model_file(base_dir, script_name))}
     try:
         exec(compile(source, "<feature-model>", "exec"), namespace)
     except ValueError:

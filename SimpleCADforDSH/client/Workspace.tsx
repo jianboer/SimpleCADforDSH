@@ -151,12 +151,12 @@ export function Workspace() {
     </>} created={name=>{select(name);refresh();toggle(false);showHistory(false)}}
       feature={cadState} onFeature={sendFeature} onUndo={()=>sendHistory('undo')} onRedo={()=>sendHistory('redo')}/>
     <div className="sc-content">
-      {history && <Activity select={name=>{select(name);refresh()}}/>}
+      {history && <Activity name={cadState.name||part||undefined} select={name=>{select(name);refresh()}}/>}
       {library && <nav aria-label="零件库">
         <input placeholder="查找零件" value={filter} onChange={e=>search(e.target.value)}/>
         {!rows.length && <p>导入文件，或在对话中描述要创建的零件。</p>}
-        {rows.filter(r=>r.id.toLowerCase().includes(filter.toLowerCase())).map(row=>
-          <section key={row.id} data-current={row.name===part}>
+        {rows.filter(r=>(r.id+' '+(r.displayName||'')+' '+(r.category||'')).toLowerCase().includes(filter.toLowerCase())).map(row=>
+          <section className="sc-part-row" key={row.id} data-current={row.name===part}>
             <button title={row.id} onClick={()=>{
               if(row.files.every(file=>file.name.endsWith('.sketch.json'))){
                 window.dispatchEvent(new CustomEvent('simplecad:open-sketch',{detail:row.name}))
@@ -164,18 +164,21 @@ export function Workspace() {
                 return
               }
               select(row.name);refresh();if(actual<760)toggle(false)
-            }}>{row.name}</button>
+            }}>{row.displayName||row.name}</button>
+            {row.category&&<small className="sc-part-category">{row.category}</small>}
             <div className="sc-files">
               {row.files.some(file=>file.name.endsWith('.sketch.json'))&&<button onClick={()=>{
                 window.dispatchEvent(new CustomEvent('simplecad:open-sketch',{detail:row.name}));toggle(false)
               }}>编辑草图</button>}
               {row.files.map(file=><a key={file.path} href={download(file)} download title={file.path}>{file.name.split('.').pop()?.toUpperCase()} ↓</a>)}
-              {row.folder==='models/' ? <button disabled={busy} aria-label={'删除零件 '+row.name} onClick={()=>{
-                if(confirm('删除零件「'+row.name+'」及其建模脚本、导出文件、预览和检查记录？此操作无法撤销。'))
-                  task(async()=>{await removeModel(row.name);if(part===row.name)select('')})
-              }}>删除</button> : row.files.map(file=><button key={file.path} disabled={busy} onClick={()=>{
-                if(confirm('删除 '+file.path+'？')) task(async()=>{await remove(file);if(part===row.name)select('')})
-              }}>删除 {file.name.split('.').pop()}</button>)}
+              <button className="sc-part-delete" disabled={busy} aria-label={'删除零件 '+(row.displayName||row.name)} onClick={()=>{
+                if(confirm('删除零件「'+(row.displayName||row.name)+'」及其相关文件？此操作无法撤销。'))
+                  task(async()=>{
+                    if(row.folder==='models/'||row.folder==='models/'+row.name+'/')await removeModel(row.name)
+                    else await Promise.all(row.files.map(file=>remove(file)))
+                    if(part===row.name)select('')
+                  })
+              }}>删除</button>
             </div>
           </section>)}
       </nav>}

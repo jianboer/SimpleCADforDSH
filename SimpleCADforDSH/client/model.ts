@@ -24,16 +24,18 @@ export function parseResult(tool: string, block?: Block) {
     pass: data.qa?.pass, error: String(data.error || '')
   }
 }
-export type Asset = {kind:'file', path:string, stem:string, name:string}
+export type Asset = {kind:'file', path:string, stem:string, name:string,displayName?:string,category?:string}
 type Entry = Asset | {kind:'dir', children:Entry[]}
 export function groupAssets(entries: Entry[]) {
-  const rows = new Map<string, {id:string, name:string, folder:string, files:Asset[]}>()
+  const rows = new Map<string, {id:string, name:string, folder:string, files:Asset[],displayName?:string,category?:string}>()
   function visit(entry: Entry) {
     if (entry.kind === 'dir') return entry.children.forEach(visit)
     const folder = entry.path.slice(0, entry.path.lastIndexOf('/') + 1)
     const id = folder + entry.stem
     const row = rows.get(id) ?? {id, name:entry.stem, folder, files:[] as Asset[]}
     row.files.push(entry)
+    if(entry.displayName)row.displayName=entry.displayName
+    if(entry.category)row.category=entry.category
     rows.set(id, row)
   }
   entries.forEach(visit)

@@ -14,6 +14,7 @@ import time
 import traceback
 from pathlib import Path
 from document_transaction import document_edit
+from model_paths import model_file
 from urllib.parse import quote
 
 from ir import brief_view, build_ir
@@ -45,8 +46,6 @@ def _models_stem(stem_or_path: str) -> str:
     if ".." in parts or text.startswith("/") or (len(text) > 1 and text[1] == ":"):
         raise ValueError(f"scripts must live under models/: {stem_or_path!r}")
     parent = Path(text).parent.as_posix()
-    if parent not in {".", "", "models"}:
-        raise ValueError(f"scripts must live under models/: {stem_or_path!r}")
     name = Path(text).name
     if name.endswith(".step.py"):
         stem = name[: -len(".step.py")]
@@ -58,12 +57,14 @@ def _models_stem(stem_or_path: str) -> str:
         stem = name
     if not stem or stem in {".", ".."} or any(ch in stem for ch in r'\/:*?"<>|'):
         raise ValueError(f"invalid part name: {stem_or_path!r}")
+    if parent not in {".", "", "models", stem, f"models/{stem}"}:
+        raise ValueError(f"scripts must live under models/: {stem_or_path!r}")
     return stem
 
 
 def _models_script(stem_or_path: str) -> Path:
     stem = _models_stem(stem_or_path)
-    script = (MODELS / f"{stem}.step.py").resolve()
+    script = (model_file(MODELS, f"{stem}.step.py")).resolve()
     try:
         script.relative_to(MODELS.resolve())
     except ValueError as exc:
@@ -252,7 +253,7 @@ def _result_for_shape(
     result["ok"] = qa["pass"]
     # Persist QA per part so the preview Issues section can read it without regenerate.
     try:
-        (MODELS / f"{stem}.qa.json").write_text(
+        (model_file(MODELS, f"{stem}.qa.json")).write_text(
             json.dumps({"name": stem, "size_mm": facts["size_mm"], **qa}, ensure_ascii=False, indent=2) + "\n",
             encoding="utf-8",
         )
@@ -264,7 +265,7 @@ def _result_for_shape(
     except Exception:
         if model is not None and export_step_file:
             raise
-    ir_path = MODELS / f"{stem}.ir.json"
+    ir_path = model_file(MODELS, f"{stem}.ir.json")
     if ir_path.is_file():
         result["ir"] = _rel(ir_path)
     # CAD vs reference-image similarity (advisory, never fails the part on its own).
@@ -301,7 +302,7 @@ def _publish_latest(result: dict) -> None:
         ("ir", ".ir.json"),
         ("brief", ".brief.json"),
     ):
-        path = MODELS / f"{stem}{suffix}"
+        path = model_file(MODELS, f"{stem}{suffix}")
         if path.is_file():
             artifacts[key] = _rel(path)
     exports = result.get("exports")
@@ -318,7 +319,7 @@ def _publish_latest(result: dict) -> None:
         "view": f"/simplecadfordsh/view?name={stem}&embed=1",
     }
     MODELS.mkdir(parents=True, exist_ok=True)
-    (MODELS / ".simplecadfordsh-latest.json").write_text(
+    (model_file(MODELS, ".simplecadfordsh-latest.json")).write_text(
         json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
     )
@@ -366,9 +367,9 @@ def cmd_write_gen(name: str, source: str, expect_size: list[float] | None, tol: 
 def cmd_image_to_cad(name, source, expect_size=None, ref_image=None, overwrite=False):
     """One image-led generation iteration; failed geometry never replaces a part."""
     stem = _models_stem(name)
-    if (MODELS / f"{stem}.model.json").is_file():
+    if (model_file(MODELS, f"{stem}.model.json")).is_file():
         raise ValueError("该名称属于特征模型，请换一个零件名，避免覆盖已有特征树")
-    if not overwrite and any((MODELS / f"{stem}.{ext}").exists() for ext in ("step", "step.py", "glb")):
+    if not overwrite and any((model_file(MODELS, f"{stem}.{ext}")).exists() for ext in ("step", "step.py", "glb")):
         raise ValueError("零件名已存在；新建请换名，修正本轮图片模型请明确 overwrite=true")
     if ref_image:
         ref_image = str(Path(ref_image).expanduser().resolve())
@@ -382,14 +383,14 @@ def cmd_image_to_cad(name, source, expect_size=None, ref_image=None, overwrite=F
     try:
         with document_edit(MODELS, stem):
             for view in ("iso", "front", "right", "top"):
-                (MODELS / f"{stem}.view_{view}.png").unlink(missing_ok=True)
+                (model_file(MODELS, f"{stem}.view_{view}.png")).unlink(missing_ok=True)
             result = cmd_write_gen(stem, source, expect_size, 0.2, ref_image)
             if not result.get("ok"):
                 raise RejectedIteration(result)
             result["images"] = [
-                _rel(MODELS / f"{stem}.view_{view}.png")
+                _rel(model_file(MODELS, f"{stem}.view_{view}.png"))
                 for view in ("iso", "front", "right", "top")
-                if (MODELS / f"{stem}.view_{view}.png").is_file()
+                if (model_file(MODELS, f"{stem}.view_{view}.png")).is_file()
             ]
             if len(result["images"]) != 4:
                 raise RuntimeError("模型预览生成失败，本轮修改已回滚")
@@ -453,10 +454,10 @@ def cmd_brief(name: str, payload: dict) -> dict:
     MODELS.mkdir(parents=True, exist_ok=True)
     stem = _models_stem(name)
     ir = build_ir(stem, payload)
-    ir_path = MODELS / f"{stem}.ir.json"
+    ir_path = model_file(MODELS, f"{stem}.ir.json")
     ir_path.write_text(json.dumps(ir, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     brief = brief_view(ir)
-    brief_path = MODELS / f"{stem}.brief.json"
+    brief_path = model_file(MODELS, f"{stem}.brief.json")
     brief_path.write_text(json.dumps(brief, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return {
         "ok": True,
@@ -512,7 +513,7 @@ def cmd_measure(script: Path, checks: list[dict], tol: float) -> dict:
 
 def cmd_params(stem_or_path: str) -> dict:
     stem = _models_stem(stem_or_path)
-    ir = load_ir(MODELS / f"{stem}.ir.json")
+    ir = load_ir(model_file(MODELS, f"{stem}.ir.json"))
     script = _models_script(stem)
     source = script.read_text(encoding="utf-8") if script.is_file() else ""
     extracted = extract_params(ir, source)
@@ -520,14 +521,14 @@ def cmd_params(stem_or_path: str) -> dict:
 
 
 def _document_revision(stem):
-    paths = [MODELS / (stem + suffix) for suffix in (".model.json", ".step.py", ".step", ".glb", ".topology.json")]
+    paths = [model_file(MODELS, stem + suffix) for suffix in (".model.json", ".step.py", ".step", ".glb", ".topology.json")]
     return "|".join(f"{p.stat().st_mtime_ns}:{p.stat().st_size}" if p.is_file() else "-" for p in paths)
 
 
 def _model_response(stem: str, result: dict, model: dict, history: dict) -> dict:
     script = _models_script(stem)
     source = script.read_text(encoding="utf-8") if script.is_file() else ""
-    ir = load_ir(MODELS / f"{stem}.ir.json")
+    ir = load_ir(model_file(MODELS, f"{stem}.ir.json"))
     result["revision"] = _document_revision(stem)
     result["features"] = model["features"]
     result["params"] = extract_params(ir, source)
@@ -549,7 +550,7 @@ def _write_model_and_build(
     features.save_model(MODELS, stem, model)
     script.write_text(source, encoding="utf-8")
     result = _result_for_shape(script, shape, expect_size, 0.2, export_step_file=True)
-    if not result.get("glb") or _glb_bad(MODELS / f"{stem}.glb"):
+    if not result.get("glb") or _glb_bad(model_file(MODELS, f"{stem}.glb")):
         raise RuntimeError(result.get("glb_error") or "预览导出失败")
     if not result["ok"]:
         raise ValueError("几何检查未通过，已恢复原模型")
@@ -560,15 +561,15 @@ def _legacy_base_model(stem: str) -> dict:
     script = _models_script(stem)
     if script.is_file():
         source = script.read_text(encoding="utf-8")
-        ir = load_ir(MODELS / f"{stem}.ir.json")
+        ir = load_ir(model_file(MODELS, f"{stem}.ir.json"))
         values = extract_params(ir, source)["values"]
         return features.build_model(stem, [
             {"id": "f1", "type": "base", "params": {"code": source, "params": values}},
         ])
-    step = MODELS / f"{stem}.step"
+    step = model_file(MODELS, f"{stem}.step")
     if step.is_file():
         import shutil
-        source = MODELS / f".{stem}.base.step"
+        source = model_file(MODELS, f".{stem}.base.step")
         shutil.copyfile(step, source)
         return features.build_model(stem, [
             {"id": "f1", "type": "base", "params": {"step": source.name}},
@@ -613,8 +614,8 @@ def cmd_model(action: str, name: str, payload: dict | None = None) -> dict:
 def _model_action(action, stem, payload):
     if action == "get":
         model = features.load_model(MODELS, stem)
-        step=MODELS/f"{stem}.step"
-        topology=MODELS/f"{stem}.topology.json"
+        step=model_file(MODELS,f"{stem}.step")
+        topology=model_file(MODELS,f"{stem}.topology.json")
         data=_load_sidecar(topology)
         if step.is_file() and "vertices" not in data:
             from build123d import import_step
@@ -624,7 +625,7 @@ def _model_action(action, stem, payload):
         editable = (
             model is not None
             or _models_script(stem).is_file()
-            or (MODELS / f"{stem}.step").is_file()
+            or (model_file(MODELS, f"{stem}.step")).is_file()
         )
         return {
             "ok": True,
@@ -641,8 +642,8 @@ def _model_action(action, stem, payload):
         if (
             features.model_path(MODELS, stem).is_file()
             or _models_script(stem).is_file()
-            or (MODELS / f"{stem}.step").is_file()
-            or (MODELS / f"{stem}.glb").is_file()
+            or (model_file(MODELS, f"{stem}.step")).is_file()
+            or (model_file(MODELS, f"{stem}.glb")).is_file()
         ):
             raise ValueError("零件名已存在，请换一个名称")
         raw = payload.get("features")
@@ -757,7 +758,7 @@ def _commit_params(stem, model, values):
     history["past"] = history["past"][-features.HISTORY_LIMIT:]
     history["future"] = []
     features.save_history(MODELS, stem, history)
-    ir_path = MODELS / f"{stem}.ir.json"
+    ir_path = model_file(MODELS, f"{stem}.ir.json")
     ir = load_ir(ir_path)
     if ir and all(key in merged for key in ("length", "width", "height")):
         ir_path.write_text(
@@ -773,7 +774,7 @@ def cmd_apply(stem_or_path: str, values: dict) -> dict:
     if model is not None:
         return _apply_feature_params(stem, model, values)
     script = _models_script(stem)
-    ir_path = MODELS / f"{stem}.ir.json"
+    ir_path = model_file(MODELS, f"{stem}.ir.json")
     ir = load_ir(ir_path)
     source = script.read_text(encoding="utf-8") if script.is_file() else ""
     extracted = extract_params(ir, source)
@@ -910,10 +911,10 @@ def cmd_import_step(stem: str, step_path: Path) -> dict:
     MODELS.mkdir(parents=True, exist_ok=True)
     shape = import_step(str(step_path))
     facts = _shape_facts(shape)
-    step_out = MODELS / f"{stem}.step"
+    step_out = model_file(MODELS, f"{stem}.step")
     if step_path.resolve() != step_out.resolve():
         shutil.copyfile(step_path, step_out)
-    glb_out = MODELS / f"{stem}.glb"
+    glb_out = model_file(MODELS, f"{stem}.glb")
     glb_err = None
     try:
         _step_preview(shape, stem, glb_out)
@@ -1080,7 +1081,7 @@ def _write_topology_sidecar(shape, stem: str, counts=None) -> None:
         if etype == "CIRCLE":
             record["radius"] = round(float(edge.radius), 6)
         edges.append(record)
-    (MODELS / f"{stem}.topology.json").write_text(
+    (model_file(MODELS, f"{stem}.topology.json")).write_text(
         _json.dumps({"name": stem, "facts": _shape_facts(shape), "faces": faces, "edges": edges, "vertices":vertices, "ranges": ranges, "triangleCount": cursor}, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
     )
@@ -1132,7 +1133,7 @@ def _ref_path_for(stem: str, ref_image: str | None) -> Path | None:
             if local.is_file():
                 return local.resolve()
         return None
-    auto = MODELS / f"{stem}.ref.png"
+    auto = model_file(MODELS, f"{stem}.ref.png")
     return auto if auto.is_file() else None
 
 
@@ -1143,7 +1144,7 @@ def _similarity_sidecars(stem: str, shape, ref_image: str | None = None, write_v
         verts, tris = _shape_triangles(shape)
     except Exception as exc:
         sim = {"name": stem, "present": False, "error": f"render failed: {exc}"}
-        (MODELS / f"{stem}.similarity.json").write_text(
+        (model_file(MODELS, f"{stem}.similarity.json")).write_text(
             json.dumps(sim, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
         )
         return sim
@@ -1153,14 +1154,14 @@ def _similarity_sidecars(stem: str, shape, ref_image: str | None = None, write_v
         for view in sorted(views):
             try:
                 img = cad_view_image(verts, tris, view)
-                img.save(MODELS / f"{stem}.view_{view}.png")
+                img.save(model_file(MODELS, f"{stem}.view_{view}.png"))
             except Exception:
                 pass
 
     ref_path = _ref_path_for(stem, ref_image)
     if ref_path is None:
         sim = {"name": stem, "present": False, "reason": "no reference image"}
-        (MODELS / f"{stem}.similarity.json").write_text(
+        (model_file(MODELS, f"{stem}.similarity.json")).write_text(
             json.dumps(sim, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
         )
         return sim
@@ -1169,7 +1170,7 @@ def _similarity_sidecars(stem: str, shape, ref_image: str | None = None, write_v
         mask, source, note = foreground_mask(str(ref_path))
     except Exception as exc:
         sim = {"name": stem, "present": True, "ref_image": _rel(ref_path), "error": f"mask failed: {exc}"}
-        (MODELS / f"{stem}.similarity.json").write_text(
+        (model_file(MODELS, f"{stem}.similarity.json")).write_text(
             json.dumps(sim, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
         )
         return sim
@@ -1198,7 +1199,7 @@ def _similarity_sidecars(stem: str, shape, ref_image: str | None = None, write_v
         "views": per_view,
         "threshold": 0.5,
     }
-    (MODELS / f"{stem}.similarity.json").write_text(
+    (model_file(MODELS, f"{stem}.similarity.json")).write_text(
         json.dumps(sim, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )
     return sim
@@ -1206,9 +1207,9 @@ def _similarity_sidecars(stem: str, shape, ref_image: str | None = None, write_v
 
 def _advice_for(stem: str, *, persist: bool = True) -> dict:
     """Rule-based AI advice from QA + similarity + IR (text prompt intent)."""
-    qa = _load_sidecar(MODELS / f"{stem}.qa.json")
-    sim = _load_sidecar(MODELS / f"{stem}.similarity.json")
-    ir = _load_sidecar(MODELS / f"{stem}.ir.json")
+    qa = _load_sidecar(model_file(MODELS, f"{stem}.qa.json"))
+    sim = _load_sidecar(model_file(MODELS, f"{stem}.similarity.json"))
+    ir = _load_sidecar(model_file(MODELS, f"{stem}.ir.json"))
     intent = str(ir.get("intent") or "")
     features = [
         str(item.get("text") or item.get("id") or "")
@@ -1277,7 +1278,7 @@ def _advice_for(stem: str, *, persist: bool = True) -> dict:
         ),
     }
     if persist:
-        (MODELS / f"{stem}.advice.json").write_text(
+        (model_file(MODELS, f"{stem}.advice.json")).write_text(
             json.dumps(advice, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
         )
     return advice
@@ -1294,7 +1295,7 @@ def cmd_snapshot(stem_or_path: str, views: list[str] | None = None) -> dict:
             raise ValueError(f"bad view: {view!r}")
         try:
             img = cad_view_image(verts, tris, view)
-            path = MODELS / f"{stem}.view_{view}.png"
+            path = model_file(MODELS, f"{stem}.view_{view}.png")
             img.save(path)
             images.append(_rel(path))
         except Exception as exc:
@@ -1318,8 +1319,8 @@ def cmd_advice(stem_or_path: str) -> dict:
 def cmd_preview(stem_or_path: str, ensure_glb: bool = True) -> dict:
     stem = _models_stem(stem_or_path)
     script = _models_script(stem)
-    step = MODELS / f"{stem}.step"
-    glb = MODELS / f"{stem}.glb"
+    step = model_file(MODELS, f"{stem}.step")
+    glb = model_file(MODELS, f"{stem}.glb")
     # Rebuild a missing or broken GLB so the viewer always has something to show:
     # prefer the parametric script (gen), else import the bare STEP (no script).
     if ensure_glb and _glb_bad(glb):
@@ -1331,10 +1332,10 @@ def cmd_preview(stem_or_path: str, ensure_glb: bool = True) -> dict:
             _step_preview(import_step(str(step)), stem, glb)
     files = {
         "script": script if script.is_file() else None,
-        "step": MODELS / f"{stem}.step",
-        "stl": MODELS / f"{stem}.stl",
+        "step": model_file(MODELS, f"{stem}.step"),
+        "stl": model_file(MODELS, f"{stem}.stl"),
         "glb": glb,
-        "ir": MODELS / f"{stem}.ir.json",
+        "ir": model_file(MODELS, f"{stem}.ir.json"),
     }
     artifacts = {
         key: _rel(path)

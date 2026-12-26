@@ -1,3 +1,4 @@
+import {modelFile} from './model-paths.js'
 import { createReference } from './references.js'
 import { deleteModel } from './delete-model.js'
 /**
@@ -5,7 +6,7 @@ import { deleteModel } from './delete-model.js'
  */
 import { randomUUID } from 'node:crypto'
 import { createReadStream, renameSync, readdirSync, copyFileSync, existsSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
-import { basename, extname, join } from 'node:path'
+import { basename, extname, join, relative } from 'node:path'
 import { runCadCli } from './cli.js'
 import { buildWorkspace3dTree, isPreviewable3d, listParts, resolveBrowsePath, safeJoin } from './model-files.js'
 
@@ -125,16 +126,16 @@ export async function handleRequest(paths, req, res) {
       const valid=v=>typeof v==='string' && /^[\p{L}\p{N}_-]{1,64}$/u.test(v)
       if(!valid(name)||!valid(target))throw Error('零件名无效')
       const endings=['.step','.glb','.stl','.step.py','.model.json','.history.json','.topology.json','.qa.json','.ir.json','.brief.json','.advice.json','.similarity.json','.sketch.json','.view_iso.png','.view_front.png','.view_right.png','.view_top.png']
-      const files=endings.map(ext=>name+ext).filter(file=>existsSync(join(modelsDir,file)))
+      const files=endings.map(ext=>name+ext).filter(file=>existsSync(modelFile(modelsDir,file)))
       if(!files.some(file=>file===name+'.step'||file===name+'.glb'))throw Error('请先生成零件')
       if(target===name)return sendJson(res,200,{ok:true,name})
-      if(readdirSync(modelsDir).some(file=>file.startsWith(target+'.')))throw Error('同名零件已存在')
+      if(readdirSync(modelsDir).some(file=>file===target||file.startsWith(target+'.')))throw Error('同名零件已存在')
       const created=[]
       try{
         for(const file of files){
-          const dest=join(modelsDir,target+file.slice(name.length))
+          const dest=modelFile(modelsDir,target+file.slice(name.length))
           if(file.endsWith('.json')||file.endsWith('.py')){
-            let content=readFileSync(join(modelsDir,file),'utf8')
+            let content=readFileSync(modelFile(modelsDir,file),'utf8')
             const rename=v=>{
               if(typeof v==='string'){
                 if(v===name)return target
@@ -149,12 +150,12 @@ export async function handleRequest(paths, req, res) {
             }
             content=file.endsWith('.json')?JSON.stringify(rename(JSON.parse(content)),null,2):rename(content)
             writeFileSync(dest,content,{flag:'wx'})
-          }else copyFileSync(join(modelsDir,file),dest,1)
+          }else copyFileSync(modelFile(modelsDir,file),dest,1)
           created.push(dest)
         }
-        const base=join(modelsDir,'.'+name+'.base.step')
+        const base=modelFile(modelsDir,'.'+name+'.base.step')
         if(existsSync(base)){
-          const dest=join(modelsDir,'.'+target+'.base.step')
+          const dest=modelFile(modelsDir,'.'+target+'.base.step')
           copyFileSync(base,dest,1);created.push(dest)
         }
       }catch(error){for(const file of created)unlinkSync(file);throw error}
@@ -166,7 +167,7 @@ export async function handleRequest(paths, req, res) {
       const body=req.method==='POST'?JSON.parse((await readBody(req,limits.json)).toString('utf8')):null
       const name=body?.name||url.searchParams.get('name')
       if(typeof name!=='string'||! /^[\p{L}\p{N}_-]{1,64}$/u.test(name))throw Error('零件名无效')
-      const file=join(modelsDir,name+'.sketch.json')
+      const file=modelFile(modelsDir,name+'.sketch.json')
       if(req.method==='GET')return sendJson(res,200,JSON.parse(readFileSync(file,'utf8')))
       if(req.method!=='POST')return sendJson(res,405,{ok:false})
       if(!Array.isArray(body.items)||body.items.length>10000)throw Error('草图无效')
@@ -193,7 +194,8 @@ export async function handleRequest(paths, req, res) {
     }
   }
   if (path === '/simplecadfordsh/activity') {
-    return sendJson(res, 200, paths.activity.events)
+    const name=url.searchParams.get('name')
+    return sendJson(res, 200, paths.activity.list?paths.activity.list(name):paths.activity.events.filter(item=>!name||item.name===name))
   }
   const prefix = '/simplecadfordsh/assets/'
   if (path.startsWith(prefix)) {
@@ -207,7 +209,7 @@ export async function handleRequest(paths, req, res) {
     return
   }
   if (path === '/simplecadfordsh/latest') {
-    const file = join(modelsDir, '.simplecadfordsh-latest.json')
+    const file = modelFile(modelsDir, '.simplecadfordsh-latest.json')
     if (!existsSync(file)) return sendJson(res, 200, { name: null })
     sendFile(res, file, 'application/json; charset=utf-8')
     return
@@ -329,10 +331,10 @@ export async function handleRequest(paths, req, res) {
       // STEP/STP is imported (STEP -> GLB) so the viewer can show it.
       if (kind === 'glb') {
         if (!isGlb(body)) return sendJson(res, 400, { ok: false, error: '不是有效的 GLB 文件' })
-        writeFileSync(join(modelsDir, `${name}.glb`), body)
+        writeFileSync(modelFile(modelsDir, `${name}.glb`), body)
         return sendJson(res, 200, { ok: true, name, imported: true })
       }
-      const tmp = join(modelsDir, `.${randomUUID()}.step`)
+      const tmp = modelFile(modelsDir, `.${randomUUID()}.step`)
       let result
       try {
         writeFileSync(tmp, body)
@@ -358,7 +360,7 @@ export async function handleRequest(paths, req, res) {
       // the POST body holds the uploaded image bytes (saved raw so the image is
       // exact, including alpha/transparency used by the mask extractor).
       const body = srcPath ? readFileSync(resolveBrowsePath(projectRoot, srcPath)) : await readBody(req, limits.upload)
-      writeFileSync(join(modelsDir, `${name}.ref.png`), body)
+      writeFileSync(modelFile(modelsDir, `${name}.ref.png`), body)
       sendJson(res, 200, { ok: true, name, ref: `models/${name}.ref.png` })
     } catch (error) {
       sendJson(res, error.status || 500, { ok: false, error: String(error.message || error) })
@@ -397,7 +399,7 @@ export async function handleRequest(paths, req, res) {
   }
   if (path.startsWith('/simplecadfordsh/models/')) {
     const rel = decodeURIComponent(path.slice('/simplecadfordsh/models/'.length))
-    const file = safeJoin(modelsDir, rel)
+    const file = safeJoin(modelsDir, rel) || (rel.includes('/')||rel.includes('\\')?null:safeJoin(modelsDir, relative(modelsDir,modelFile(modelsDir,rel))))
     if (!file || !statSync(file).isFile()) {
       return send(res, 404, 'text/plain', 'not found')
     }

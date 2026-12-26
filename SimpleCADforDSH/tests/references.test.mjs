@@ -1,3 +1,4 @@
+import {modelFile} from '../host/model-paths.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {mkdtempSync,mkdirSync,writeFileSync,existsSync,rmSync,unlinkSync} from 'node:fs'
@@ -11,7 +12,7 @@ function fixture(t){
   const paths={projectRoot:root,modelsDir:join(root,'models')}
   mkdirSync(paths.modelsDir)
   t.after(()=>rmSync(root,{recursive:true,force:true}))
-  const file=(suffix,value)=>writeFileSync(join(paths.modelsDir,'plate'+suffix),typeof value==='string'?value:JSON.stringify(value))
+  const file=(suffix,value)=>writeFileSync(modelFile(paths.modelsDir,'plate'+suffix),typeof value==='string'?value:JSON.stringify(value))
   file('.step','step')
   file('.model.json',{features:[{id:'f1',type:'pad',name:'拉伸',params:{height:5}}]})
   file('.topology.json',{facts:{volume_mm3:10},faces:[{id:0,body:'@main',area:10,normal:[0,0,1]}],
@@ -43,7 +44,7 @@ test('immutable snapshots become stale after changes or deletion, without rebind
   assert.equal(result.editable,false)
   assert.equal(result.entities[0].geometry.area,10)
   assert.throws(()=>createReference(paths,args),/重新选择/)
-  unlinkSync(join(paths.modelsDir,'plate.step'))
+  unlinkSync(modelFile(paths.modelsDir,'plate.step'))
   assert.equal(resolveReference(paths,ref).status,'stale')
 })
 test('reject invalid IDs, paths, empty selection and nonexistent geometry',t=>{
