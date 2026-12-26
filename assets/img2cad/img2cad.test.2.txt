@@ -1,0 +1,9 @@
+Reconstruct the Bracket in the attached multi-view engineering drawing, img2cad.test.2.png. Save it as a new editable part named demo_drawing_bracket. Units are millimetres.
+
+Read the top, front, side and isometric views together and create only this one bracket. Use numerical dimension annotations for sizes and the other views to resolve geometry and hole directions. Do not model the drawing border, dimension lines, title block, centre lines or separate projected views. Do not infer millimetres from displayed pixels or the sheet's print scale.
+
+Briefly list the principal dimensions you can read and the features they describe, then start modeling. Distinguish overall length from hole-centre spacing, and radii from diameters. Distinguish the base mounting holes from the transverse hole in the central lug. Cross-check lug width, thickness, hole axis and hole-centre height across views rather than guessing from the isometric view alone. Explain dimensions derived from projection and symmetry; flag genuinely unresolved dimensions as assumptions.
+
+Generate one valid, connected, editable solid. Preserve parameter relationships for the envelope, base thickness, arcs, mounting holes and lug bore. Use the image-to-CAD tool, then inspect generated top, front, side and isometric renders against the drawing. Correct discrepancies for up to three iterations. Do not consult the source tutorial or its original CAD file instead of interpreting the drawing.
+
+Show the result in the existing CAD workbench and save editable source, STEP and GLB in the parts library. Finish with overall dimensions, hole count and directions, checks actually performed, remaining assumptions and file locations. Geometry validity alone does not establish manufacturing dimensional compliance. Do not add unmarked chamfers, fillets or threads.

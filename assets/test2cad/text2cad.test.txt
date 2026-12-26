@@ -1,0 +1,15 @@
+Design a six-bolt locating flange for a small rotary mechanism. Save it as a new editable part named demo_precision_flange. All dimensions are in millimetres.
+
+Use the centre of the bottom face as the origin, with +Z pointing upward:
+1. Main flange: outside diameter 100, thickness 12, bottom at Z=0.
+2. Add a coaxial locating boss on the top face: outside diameter 52, height 8. Overall height is 20. Fuse the boss and flange into one solid.
+3. Cut a central diameter-24 through bore through both the boss and flange.
+4. Place six diameter-7 through bolt holes on a diameter-76 pitch circle, with axes parallel to Z. The first hole is 30 degrees counterclockwise from +X; space the remaining holes at 60-degree intervals.
+5. Counterbore each bolt hole to diameter 11 and depth 4, cutting downward from the main flange's top face at Z=12. Do not start the counterbores at the boss top, and do not cut the counterbores through the flange.
+6. Apply a 1 mm, 45-degree chamfer to the upper outside circular edge of the main flange and to the upper outside circular edge of the boss. Leave all other edges unchanged.
+
+Expose the outside diameter, flange thickness, boss diameter and height, bore diameter, pitch-circle diameter, bolt count, bolt diameter, starting angle, counterbore dimensions and chamfer size as independent editable parameters. Derive the bolt positions from the pitch circle and angular pattern; do not hard-code six separate coordinate pairs.
+
+Generate the model and open it in the CAD workbench. Show an isometric view of the part and a top view of the hole pattern. Check solid validity, a single connected solid, the 100 x 100 x 20 overall dimensions, and bolt-hole count and placement. Report a check as passed only if it was actually performed; identify any conclusions based solely on visual inspection. Keep the editable modeling source and save STEP and GLB in the existing parts library.
+
+Finish with a short parameter summary, verification results and saved file locations. Do not add decorative components, lettering, threads or assembly screws, and do not modify existing parts.

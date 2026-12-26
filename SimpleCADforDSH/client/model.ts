@@ -1,7 +1,7 @@
 export const labels: Record<string,string> = {
   design:'草图拉伸', brief:'设计规格', gen:'生成零件', inspect:'几何检查', qa:'质量检查', measure:'尺寸测量',
   export:'导出文件', preview:'打开模型', params:'读取尺寸', apply:'重建模型',
-  snapshot:'生成视图', similarity:'比对参考图', advice:'设计建议',
+  snapshot:'生成视图', similarity:'比对参考图', advice:'设计建议', img2cad:'图片建模',
   feature:'编辑特征', undo:'撤销操作', redo:'重做操作'
 }
 export type Block = {
@@ -19,7 +19,7 @@ export function parseResult(tool: string, block?: Block) {
   const state = !block?.kind ? 'running' : block.isError || data.ok === false ? 'error' : 'done'
   return {
     name, state, title: labels[key] || key,
-    open: state === 'done' && ['design','gen','apply','preview','feature','undo','redo'].includes(key) ? name : '',
+    open: state === 'done' && ['design','gen','img2cad','apply','preview','feature','undo','redo'].includes(key) ? name : '',
     size: Array.isArray(data.facts?.size_mm) ? data.facts.size_mm.join(' × ') + ' mm' : '',
     pass: data.qa?.pass, error: String(data.error || '')
   }

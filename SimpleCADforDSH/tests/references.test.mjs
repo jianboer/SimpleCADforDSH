@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,rmSync,unlinkSync} from 'node:fs'
+import {mkdtempSync,mkdirSync,writeFileSync,existsSync,rmSync,unlinkSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {createReference,resolveReference,referenceRevision} from '../host/references.js'
@@ -23,11 +23,13 @@ test('captures authoritative face, edge, vertex, body, feature and document in o
   const revision=referenceRevision(paths.modelsDir,'plate')
   const selection=[{kind:'face',id:0},{kind:'edge',id:0},{kind:'vertex',id:0},{kind:'body',id:'@main'},{kind:'feature',id:'f1'},{kind:'document',id:'plate'}]
   const created=createReference(paths,{name:'plate',sessionId:'chat-A',revision,selection})
-  const resolved=resolveReference(paths,created.id,'chat-A')
+  const resolved=resolveReference(paths,created,'chat-A')
   assert.equal(resolved.valid,true)
+  assert.equal(existsSync(join(paths.projectRoot,'.cad-references')),false)
+  assert.equal(resolveReference(paths,JSON.parse(JSON.stringify(created))).valid,true)
   assert.equal(resolved.entities.length,6)
   assert.deepEqual(resolved.entities[2].geometry.point,[1,2,3])
-  assert.throws(()=>resolveReference(paths,created.id,'chat-B'),/会话/)
+  assert.throws(()=>resolveReference(paths,created,'chat-B'),/会话/)
 })
 test('immutable snapshots become stale after changes or deletion, without rebinding',t=>{
   const {paths,file}=fixture(t)
@@ -35,13 +37,14 @@ test('immutable snapshots become stale after changes or deletion, without rebind
   const args={name:'plate',sessionId:'chat',revision,selection:[{kind:'face',id:0}]}
   const ref=createReference(paths,args)
   file('.step','different geometry')
-  const result=resolveReference(paths,ref.id)
+  const result=resolveReference(paths,ref)
   assert.equal(result.valid,false)
+  assert.equal(resolveReference(paths,{...ref,valid:true,editable:true}).valid,false)
   assert.equal(result.editable,false)
   assert.equal(result.entities[0].geometry.area,10)
   assert.throws(()=>createReference(paths,args),/重新选择/)
   unlinkSync(join(paths.modelsDir,'plate.step'))
-  assert.equal(resolveReference(paths,ref.id).status,'stale')
+  assert.equal(resolveReference(paths,ref).status,'stale')
 })
 test('reject invalid IDs, paths, empty selection and nonexistent geometry',t=>{
   const {paths}=fixture(t)
@@ -57,21 +60,21 @@ test('unsaved and dirty sketches remain explicit read-only snapshots, saved sket
   const items=[{tool:'circle',points:[[0,0],[5,0]]}]
   const args={source:'sketch',name:'plate',items,sessionId:'chat',selection:[{kind:'sketch',id:0}]}
   const draft=createReference(paths,args)
-  assert.equal(resolveReference(paths,draft.id).status,'snapshot_only')
-  assert.equal(resolveReference(paths,draft.id).editable,false)
+  assert.equal(resolveReference(paths,draft).status,'snapshot_only')
+  assert.equal(resolveReference(paths,draft).editable,false)
   file('.sketch.json',{items})
   const saved=createReference(paths,args)
-  assert.equal(resolveReference(paths,saved.id).editable,true)
+  assert.equal(resolveReference(paths,saved).editable,true)
   file('.sketch.json',{items:[...items,{tool:'point',points:[[5,6]]}]})
-  assert.equal(resolveReference(paths,saved.id).status,'stale')
-  assert.equal(resolveReference(paths,draft.id).status,'snapshot_only')
+  assert.equal(resolveReference(paths,saved).status,'stale')
+  assert.equal(resolveReference(paths,draft).status,'snapshot_only')
   assert.throws(()=>createReference(paths,{...args,items:[{tool:'line',points:[[NaN,2]]}]}))
 })
 test('same-size rewrites with unchanged timestamps invalidate geometry references',t=>{
   const {paths,file}=fixture(t)
   const ref=createReference(paths,{name:'plate',sessionId:'chat',revision:referenceRevision(paths.modelsDir,'plate'),selection:[{kind:'face',id:0}]})
   file('.step','STEP')
-  assert.equal(resolveReference(paths,ref.id).valid,false)
+  assert.equal(resolveReference(paths,ref).valid,false)
 })
 test('multi-select toggles consistently and exact vertex IDs are used',()=>{
   const a={kind:'face',id:1},b={kind:'edge',id:2}

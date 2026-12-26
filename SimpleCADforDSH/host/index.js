@@ -1,4 +1,5 @@
 import { resolveReference } from './references.js'
+import { imageToCadTool } from './image-to-cad.js'
 import { designTool } from './design.js'
 import { createActivity } from './activity.js'
 /**
@@ -6,13 +7,14 @@ import { createActivity } from './activity.js'
  * deepseek-harness / text-to-cad / Multi-Agent-CAD.
  */
 import { dirname, join } from 'node:path'
+import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { attachCadRoutes } from './routes.js'
 import { runCadCli } from './cli.js'
 import { createCadWorker } from './worker.js'
 
 export const name = 'simplecadfordsh'
-export const inject = ['tools', 'webServer']
+export const inject = ['tools', 'webServer', 'skills']
 
 const PLUGIN_DIR = dirname(fileURLToPath(import.meta.url))
 const PROJECT_ROOT = join(PLUGIN_DIR, '..')
@@ -97,10 +99,26 @@ function viewerUrl(name) {
 }
 
 export function apply(ctx) {
+  // Plugin-owned skills must not depend on workspace filesystem discovery.
+  for(const name of ['text-to-cad','image-to-cad']){
+    const directory=join(PROJECT_ROOT,'skills',name)
+    const path=join(directory,'SKILL.md')
+    const raw=readFileSync(path,'utf8').replace(/^\uFEFF/,'')
+    const header=/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(raw)
+    const description=header?.[1].match(/^description:\s*(.+)$/m)?.[1].trim()
+    if(!header||!description)throw Error('Invalid bundled CAD skill: '+name)
+    ctx.skills.register({name,description,content:raw.slice(header[0].length).trim(),
+      source:'bundled',resourceBase:{kind:'directory',path:directory},path})
+  }
   const activity = createActivity()
   const worker = createCadWorker({ pythonBin: pythonBin(), cli: CLI, cwd: PROJECT_ROOT })
   const workerJob = worker.job
   const register = tool => ctx.tools.register(activity.track(tool))
+  register({...imageToCadTool(PROJECT_ROOT,workerJob),output:outputSchema(['ok','name'],{
+    name:{type:'string'},facts:factsSchema,qa:qaSchema,
+    review_images:{type:'array',items:{type:'object',properties:{path:{type:'string'}}}},
+    visual_review:{type:'string'},next_action:{type:'string'},open:{type:'string'},
+  })})
   const design = activity.track(designTool(join(PROJECT_ROOT, 'models'), workerJob))
   ctx.tools.register({...design, output: outputSchema(['ok'], {name:{type:'string'}})})
   attachCadRoutes(ctx, {
@@ -116,10 +134,19 @@ export function apply(ctx) {
 
   register({
     name:'simplecadfordsh_resolve_reference',
-    description:'Resolve a CAD geometry quote ID from the user message. Always call before using referenced geometry. Check valid/editable/status and document revision. Stale references require user reselection; snapshot_only drafts are read-only historical input. Contains precise face/edge/vertex/body/feature or 2D sketch data in mm.',
-    parameters:{type:'object',required:['id'],properties:{id:{type:'string'},sessionId:{type:'string'}}},
+    description:'Validate the complete CAD geometry snapshot embedded in the user message. No reference files or server-side cache are used. Always call before using referenced geometry. Check valid/editable/status and document revision. Stale references require user reselection; snapshot_only drafts are read-only historical input. Contains precise face/edge/vertex/body/feature or 2D sketch data in mm.',
+    parameters:{type:'object',required:['reference'],properties:{reference:{type:'object',additionalProperties:true,description:'Complete geometry snapshot JSON from the user message.'},sessionId:{type:'string'}}},
+    output: outputSchema(['ok', 'valid', 'editable', 'entities'], {
+      id: { type: 'string' },
+      name: { type: 'string' },
+      valid: { type: 'boolean' },
+      editable: { type: 'boolean' },
+      status: { type: 'string' },
+      revision: { type: 'string' },
+      entities: { type: 'array', items: { type: 'object', additionalProperties: true } },
+    }),
     async execute(args){
-      return resolveReference({modelsDir:join(PROJECT_ROOT,'models'),projectRoot:PROJECT_ROOT},args.id,args.sessionId)
+      return resolveReference({modelsDir:join(PROJECT_ROOT,'models'),projectRoot:PROJECT_ROOT},args.reference,args.sessionId)
     },
   })
   register({
@@ -596,7 +623,7 @@ export function apply(ctx) {
             + 'fillet {radius, edges}; chamfer {distance, edges}; linear {count,axis,pitch}; polar {count,axis,angle,x,y,z}; shell {face,thickness}; pocket {shape:box|cylinder|ellipse|polygon,x,y,z,length,width,diameter,vertices,height,direction,through}. Set sketched:true on a body for extrusion or revolve:X|Y with angle. Patterns, pockets and move/rotate/scale/mirror accept optional target body id. move {x,y,z}; rotate {axis:X|Y|Z,angle} in degrees; scale {factor} about world origin; mirror {plane:XY|XZ|YZ}.',
         },
         feature_id: { type: 'string', description: 'Existing feature id for update/remove.' },
-        reference_id: { type: 'string', description: 'Geometry quote ID. Resolve first; validates document and revision before mutation. Use body/localIndex from resolved topology for feature parameters.' },
+        reference: { type: 'object', additionalProperties: true, description: 'Complete geometry snapshot from the message. Resolve first; validates document and revision before mutation. Use body/localIndex from resolved topology.' },
         revision: { type: 'string', description: 'Expected document revision; rejects concurrent edits.' },
       },
     },
@@ -612,8 +639,8 @@ export function apply(ctx) {
     timeoutMs: 180000,
     async execute(args, exec) {
       let revision=args.revision
-      if(args.reference_id){
-        const ref=resolveReference({modelsDir:join(PROJECT_ROOT,'models'),projectRoot:PROJECT_ROOT},args.reference_id)
+      if(args.reference){
+        const ref=resolveReference({modelsDir:join(PROJECT_ROOT,'models'),projectRoot:PROJECT_ROOT},args.reference)
         if(!ref.valid||!ref.editable||ref.source!=='model'||ref.name!==args.name)
           throw Error('引用已失效、只读或属于其他文档，请重新选择对象')
         revision=ref.revision

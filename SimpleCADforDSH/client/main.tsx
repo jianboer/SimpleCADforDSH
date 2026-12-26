@@ -1,5 +1,6 @@
 import { activateReferenceSession } from './references.ts'
 import { ReferenceBridge } from './ReferenceBridge.tsx'
+import { appendCadReference,cadReferenceSource,type ReferenceContext,type InputSnapshot } from './reference-input.ts'
 import { Workspace } from './Workspace.tsx'
 import { Mark } from './Mark.tsx'
 import { open, toggleWorkspace } from './events.ts'
@@ -32,11 +33,12 @@ function Result({block,toolName}:{block?:Block,toolName:string}) {
   </div>
 }
 
-type Context = {
+type Context = ReferenceContext & {
+  inputTriggers:{registerSource(source:typeof cadReferenceSource):()=>void}
   effect(fn:()=>()=>void):void
   slots:{inject(slot:string,fn:()=>unknown):void, register(options:Record<string,unknown>,component:React.ComponentType<any>):unknown}
 }
-export const inject = ['slots']
+export const inject = ['slots','sessions','inputTriggers']
 export function apply(ctx:Context) {
   const style=document.createElement('style')
   style.textContent=CAD_CSS
@@ -45,7 +47,10 @@ export function apply(ctx:Context) {
   const slot=(name:string,config:Record<string,unknown>,component:React.ComponentType<any>)=>
     ctx.slots.inject(name,()=>ctx.slots.register({name,...config},component))
   for(const key of Object.keys(labels)) slot('tool.call.toolview',{key:'simplecadfordsh_'+key},Result)
-  slot('conversation.input.dock',{id:'simplecadfordsh-reference-bridge'},ReferenceBridge)
+  ctx.effect(()=>ctx.inputTriggers.registerSource(cadReferenceSource))
+  slot('conversation.input.dock',{id:'simplecadfordsh-reference-bridge',inject:(sessionId:string)=>({
+    appendReference:(input:InputSnapshot,text:string,label:string)=>appendCadReference(ctx,sessionId,input,text,label)
+  })},ReferenceBridge)
   slot('shell.overlay',{id:'simplecadfordsh-pane'},Workspace)
   for (const name of ['sidebar.footer.action','conversation.session.header.actions'])
     slot(name,{id:'simplecadfordsh-open',order:40,label:'SimpleCAD'},Launcher)

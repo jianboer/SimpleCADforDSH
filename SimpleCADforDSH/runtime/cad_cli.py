@@ -338,7 +338,9 @@ def _should_publish_latest(command: str, result: dict) -> bool:
     """
     if not result.get("name"):
         return False
-    if command in {"write-gen", "gen", "apply", "import", "model"}:
+    if command == "img2cad" and not result.get("ok"):
+        return False
+    if command in {"write-gen", "gen", "img2cad", "apply", "import", "model"}:
         return bool(result.get("facts")) if command == "model" else True
     if command == "export":
         exports = result.get("exports")
@@ -359,6 +361,43 @@ def cmd_write_gen(name: str, source: str, expect_size: list[float] | None, tol: 
         raise ValueError("源码未参数化，拒绝生成：\n- " + "\n- ".join(issues))
     script.write_text(text, encoding="utf-8")
     return cmd_gen(script, expect_size=expect_size, tol=tol, ref_image=ref_image)
+
+
+def cmd_image_to_cad(name, source, expect_size=None, ref_image=None, overwrite=False):
+    """One image-led generation iteration; failed geometry never replaces a part."""
+    stem = _models_stem(name)
+    if (MODELS / f"{stem}.model.json").is_file():
+        raise ValueError("该名称属于特征模型，请换一个零件名，避免覆盖已有特征树")
+    if not overwrite and any((MODELS / f"{stem}.{ext}").exists() for ext in ("step", "step.py", "glb")):
+        raise ValueError("零件名已存在；新建请换名，修正本轮图片模型请明确 overwrite=true")
+    if ref_image:
+        ref_image = str(Path(ref_image).expanduser().resolve())
+        if not Path(ref_image).is_file():
+            raise ValueError("参考图路径不存在；对话中的图片无需传入 ref_image")
+
+    class RejectedIteration(Exception):
+        def __init__(self, result):
+            self.result = result
+
+    try:
+        with document_edit(MODELS, stem):
+            for view in ("iso", "front", "right", "top"):
+                (MODELS / f"{stem}.view_{view}.png").unlink(missing_ok=True)
+            result = cmd_write_gen(stem, source, expect_size, 0.2, ref_image)
+            if not result.get("ok"):
+                raise RejectedIteration(result)
+            result["images"] = [
+                _rel(MODELS / f"{stem}.view_{view}.png")
+                for view in ("iso", "front", "right", "top")
+                if (MODELS / f"{stem}.view_{view}.png").is_file()
+            ]
+            if len(result["images"]) != 4:
+                raise RuntimeError("模型预览生成失败，本轮修改已回滚")
+            return result
+    except RejectedIteration as rejected:
+        return {"ok": False, "name": stem, "qa": rejected.result.get("qa"),
+                "facts": rejected.result.get("facts"), "rolled_back": True,
+                "error": "几何或尺寸检查未通过，本轮修改已回滚", "images": []}
 
 
 def cmd_gen(script: Path, expect_size: list[float] | None = None, tol: float = 0.2, ref_image: str | None = None) -> dict:
@@ -806,6 +845,10 @@ def cmd_worker() -> int:
                 if not source.strip():
                     raise ValueError("empty source")
                 result = fc("cmd_write_gen", name, source, expect, tol)
+            elif cmd == "img2cad":
+                result = fc("cmd_image_to_cad", str(req.get("name", "")),
+                            str(req.get("source", "")), req.get("expect_size"),
+                            req.get("ref_image"), req.get("overwrite") is True)
             elif cmd == "apply":
                 name = str(req.get("name", ""))
                 params = req.get("params") or {}

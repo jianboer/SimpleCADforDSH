@@ -1,5 +1,5 @@
 import {createHash,randomUUID} from 'node:crypto'
-import {existsSync,mkdirSync,readFileSync,statSync,writeFileSync} from 'node:fs'
+import {existsSync,readFileSync,statSync} from 'node:fs'
 import {join} from 'node:path'
 
 const label={face:'面',edge:'边',vertex:'顶点',body:'实体',feature:'特征',sketch:'草图图元',document:'文档'}
@@ -51,7 +51,7 @@ function cleanSketch(items){
   })
 }
 export function createReference(paths,payload){
-  const {modelsDir,projectRoot}=paths
+  const {modelsDir}=paths
   if(typeof payload.sessionId!=='string'||!payload.sessionId||payload.sessionId.length>256)throw Error('请先打开 DSH 对话')
   const selected=selections(payload.selection)
   const name=payload.name,source=payload.source==='sketch'?'sketch':'model'
@@ -94,22 +94,22 @@ export function createReference(paths,payload){
   const id=randomUUID(),snapshot={contentHash,id,sessionId:payload.sessionId,name:name||'未保存草图',source,revision,snapshotOnly,
     units:'mm',coordinateSystem:source==='sketch'?'XY sketch coordinates, Y down; world Y = -sketch Y':'CAD world XYZ',
     createdAt:new Date().toISOString(),entities}
-  const dir=join(projectRoot,'.cad-references')
-  mkdirSync(dir,{recursive:true})
-  writeFileSync(join(dir,id+'.json'),JSON.stringify(snapshot),{flag:'wx'})
-  return {ok:true,id,name:snapshot.name,count:entities.length,summary:snapshot.name+' · '+entities.map(e=>e.label).join('、'),snapshotOnly,revision}
+  return {ok:true,...snapshot,count:entities.length,summary:snapshot.name+' · '+entities.map(e=>e.label).join('、')}
 }
-export function resolveReference(paths,id,sessionId){
-  if(typeof id!=='string'||! /^[a-f0-9-]{36}$/i.test(id))throw Error('引用 ID 无效')
-  const snapshot=read(join(paths.projectRoot,'.cad-references',id+'.json'))
+export function resolveReference(paths,reference,sessionId){
+  if(!reference||typeof reference!=='object'||!['model','sketch'].includes(reference.source)||
+    typeof reference.snapshotOnly!=='boolean'||
+    (reference.snapshotOnly?typeof reference.name!=='string':!validName(reference.name))||typeof reference.revision!=='string'||
+    !Array.isArray(reference.entities)||!reference.entities.length||reference.entities.length>100)
+    throw Error('请提供消息中的完整几何快照；旧的仅 ID 引用需要重新选择')
+  const snapshot=structuredClone(reference)
   if(sessionId&&snapshot.sessionId!==sessionId)throw Error('引用不属于当前会话')
   const valid=snapshot.snapshotOnly||referenceRevision(paths.modelsDir,snapshot.name,snapshot.source==='sketch')===snapshot.revision&&fingerprint(paths.modelsDir,snapshot.name,snapshot.source==='sketch')===snapshot.contentHash
   const hasEditableGeometry=snapshot.source==='sketch'||['.step','.step.py','.model.json'].some(ext=>existsSync(join(paths.modelsDir,snapshot.name+ext)))
-  return {ok:true,valid,editable:valid&&!snapshot.snapshotOnly&&hasEditableGeometry,
+  return {...snapshot,ok:true,valid,editable:valid&&!snapshot.snapshotOnly&&hasEditableGeometry,
     status:!valid?'stale':snapshot.snapshotOnly?'snapshot_only':'current',
     instruction:!valid?'文档已修改或删除。只能用此快照了解历史意图，修改前请用户重新选择引用。':
       snapshot.snapshotOnly?'此为未保存草图快照。可分析或据此新建；不得直接修改同名已保存文档。':
-      '修改前使用此 revision 进行版本校验，并再次读取当前文档。',
-    ...snapshot}
+      '修改前使用此 revision 进行版本校验，并再次读取当前文档。'}
 }
 

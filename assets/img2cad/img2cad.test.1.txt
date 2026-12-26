@@ -1,0 +1,9 @@
+Reconstruct the single mechanical part in the attached img2cad.test.1.png. Save it as a new part named demo_image_wedge.
+
+This is an undimensioned, single-view CAD reference. Use one supplied scale: the part's longest overall dimension is 53 mm. Infer the remaining proportions, sloping face, side steps, and central opening shape and through direction from the image. Do not simplify it into a rectangular block with a circular hole. The background, shading and displayed edges are not additional solids.
+
+Estimate unspecified dimensions without repeatedly asking for measurements. Explicitly list those estimates and assumptions about occluded geometry; do not claim recovery of original engineering dimensions. Use estimated dimension mode, produce one connected solid, and expose the main envelope, step, slope and opening dimensions as editable parameters.
+
+Use the image-to-CAD workflow. Open the generated model in the CAD workbench, inspect its isometric and relevant orthographic renders, and compare the silhouette, steps, opening and orientation with the reference. Correct visible mismatches for up to three iterations. Do not claim visual agreement without inspecting the generated renders. Do not consult the source tutorial, download its original model, or use the second multi-view image as an answer key.
+
+Save editable source, STEP and GLB in the existing parts library. Finish with geometry-check results, the visual comparisons actually completed, estimated dimensions and file locations. Do not invent fillets, holes or decorative details unsupported by the image.
