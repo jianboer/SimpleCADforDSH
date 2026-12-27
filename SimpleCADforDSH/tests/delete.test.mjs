@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync,writeFileSync,readdirSync,rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { deleteModel } from '../host/delete-model.js'
+import { deleteModel } from '../server/services/delete-model.js'
 test('remove only the exact generated model family and invalidate latest', t=>{
   const dir=mkdtempSync(join(tmpdir(),'sc-test-'))
   t.after(()=>rmSync(dir,{recursive:true,force:true}))

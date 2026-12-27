@@ -1,11 +1,11 @@
-import {modelFile} from '../host/model-paths.js'
+import {modelFile} from '../server/services/model-paths.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { handleRequest } from '../host/routes.js'
+import { handleRequest } from '../server/routes/routes.js'
 
 const GLB = Buffer.concat([Buffer.from('glTF'), Buffer.from([2, 0, 0, 0]), Buffer.alloc(12)])
 

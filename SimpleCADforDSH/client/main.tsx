@@ -1,11 +1,11 @@
-import { activateReferenceSession } from './references.ts'
-import { ReferenceBridge } from './ReferenceBridge.tsx'
-import { appendCadReference,cadReferenceSource,type ReferenceContext,type InputSnapshot } from './reference-input.ts'
-import { Workspace } from './Workspace.tsx'
-import { Mark } from './Mark.tsx'
-import { open, toggleWorkspace } from './events.ts'
+import { activateReferenceSession } from './api/references.ts'
+import { ReferenceBridge } from './api/ReferenceBridge.tsx'
+import { appendCadReference,cadReferenceSource,type ReferenceContext,type InputSnapshot } from './api/reference-input.ts'
+import { Workspace } from './workbench/Workspace.tsx'
+import { Mark } from './components/Mark.tsx'
+import { open, toggleWorkspace } from './api/events.ts'
 import * as React from 'react'
-import { labels, parseResult, type Block } from './model.ts'
+import { labels, parseResult, type Block } from './workbench/model.ts'
 
 declare const CAD_CSS: string
 function Launcher({wide,sessionId}: {wide?:boolean,sessionId?:string}) {

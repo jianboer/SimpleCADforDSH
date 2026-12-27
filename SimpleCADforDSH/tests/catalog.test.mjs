@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { normalizeCatalog, dimensionRows } from '../viewer/catalog.js'
+import { normalizeCatalog, dimensionRows } from '../client/viewport/catalog.js'
 
 test('legacy catalogs and full asset records', () => {
   assert.deepEqual(normalizeCatalog(null), {names: [], parts: []})
@@ -14,7 +14,7 @@ test('preserve dimensions, optional bore and selection keys', () => {
   assert.equal(dimensionRows({})[0].value, '—')
   assert.deepEqual(dimensionRows({hole_d:8}).at(-1), {feature:'hole',label:'中心孔',value:'8.0'})
 })
-import { fitDistance, triangleArea } from '../viewer/geometry.js'
+import { fitDistance, triangleArea } from '../client/viewport/geometry.js'
 
 test('fit the bounding sphere in portrait and landscape views', () => {
   const wide = fitDistance(100, 45, 1.8)

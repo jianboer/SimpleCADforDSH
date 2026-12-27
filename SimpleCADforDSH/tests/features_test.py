@@ -7,9 +7,9 @@ import tempfile
 from pathlib import Path
 from unittest.mock import patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "runtime"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "kernel"))
 import cad_cli as cad
-import features as F
+from modeling import features as F
 
 
 def plate_features(extra=()):
@@ -71,9 +71,11 @@ def check_engine():
 
 def check_commands(holed):
     with tempfile.TemporaryDirectory() as folder, patch.object(cad, "MODELS", Path(folder)):
+        assert not cad.cmd_model("get", "missing")["hasModel"]
+        assert not (cad.MODELS / "missing").exists()
         cad.cmd_model("create","multi",{"features":plate_features()})
         added = cad.cmd_model("add","multi",{"feature":body})
-        assert added["ok"] and (cad.MODELS/"multi.glb").stat().st_size>1024
+        assert added["ok"] and (cad.model_file(cad.MODELS, "multi.glb")).stat().st_size>1024
         revision=cad.cmd_model("get","multi")["revision"]
         try:
             cad.cmd_model("add","multi",{"revision":"stale","feature":body})
@@ -81,7 +83,7 @@ def check_commands(holed):
         except ValueError as exc:
             assert "刷新" in str(exc)
         assert cad.cmd_model("get","multi")["revision"]==revision
-        multi_topo = cad.json.loads((cad.MODELS/"multi.topology.json").read_text(encoding="utf-8"))
+        multi_topo = cad.json.loads((cad.model_file(cad.MODELS, "multi.topology.json")).read_text(encoding="utf-8"))
         assert [f["body"] for f in multi_topo["faces"]].count("f3")==6
         tool_edges=[e for e in multi_topo["edges"] if e["body"]=="f3"]
         assert len(tool_edges)==12 and sorted(e["localIndex"] for e in tool_edges)==list(range(12))
@@ -93,17 +95,17 @@ def check_commands(holed):
         cad.cmd_model("undo","multi")
         cad.cmd_model("undo","multi")
         cut = cad.cmd_model("add","multi",{"feature":{"type":"boolean","params":{"operation":"subtract","tool":"f3"}}})
-        assert cut["ok"] and len(list(cad.MODELS.glob("*.step")))==1
+        assert cut["ok"] and len(list(cad.MODELS.glob("*/*.step")))==1
         assert cad.cmd_model("undo","multi")["features"][-1]["type"]=="body"
         assert cad.cmd_model("redo","multi")["features"][-1]["params"]["tool"]=="f3"
-        snapshot = {p.name:p.read_bytes() for p in cad.MODELS.glob("multi.*")}
+        snapshot = {p.name:p.read_bytes() for p in (cad.MODELS / "multi").glob("multi.*")}
         with patch.object(cad, "_export_glb", side_effect=RuntimeError("export error")):
             try:
                 cad.cmd_model("add","multi",{"feature":body})
                 raise AssertionError("failed export committed")
             except RuntimeError:
                 pass
-        assert snapshot == {p.name:p.read_bytes() for p in cad.MODELS.glob("multi.*")}
+        assert snapshot == {p.name:p.read_bytes() for p in (cad.MODELS / "multi").glob("multi.*")}
         array = cad.cmd_model("add","multi",{"feature":{"type":"linear","params":{"axis":"X","pitch":120,"count":3}}})
         assert array["ok"] and array["facts"]["solid_count"]==3
         cad.cmd_model("undo","multi")
@@ -113,9 +115,9 @@ def check_commands(holed):
         rebuilt=cad.cmd_model("update","linked",{"feature_id":ref,"params":{"length":30}})
         assert abs(rebuilt["facts"]["volume_mm3"]-1500)<.001
         assert cad.cmd_model("undo","linked")["facts"]["volume_mm3"]==1000
-        before_history=(cad.MODELS/"linked.history.json").read_bytes()
+        before_history=(cad.model_file(cad.MODELS, "linked.history.json")).read_bytes()
         assert cad.cmd_model("recompute","linked")["facts"]["volume_mm3"]==1000
-        assert (cad.MODELS/"linked.history.json").read_bytes()==before_history
+        assert (cad.model_file(cad.MODELS, "linked.history.json")).read_bytes()==before_history
         try:
             cad.cmd_model("remove","linked",{"feature_id":ref})
             raise AssertionError("dependent sketch removed")
@@ -123,13 +125,13 @@ def check_commands(holed):
             pass
         created = cad.cmd_model("create", "plate", {"features": holed["features"], "expect_size": [100, 80, 20]})
         assert created["ok"] and created["qa"]["pass"]
-        assert (cad.MODELS / "plate.model.json").is_file()
-        assert (cad.MODELS / "plate.step").is_file()
-        assert len((cad.MODELS / "plate.glb").read_bytes()) > 1024
-        script = (cad.MODELS / "plate.step.py").read_text(encoding="utf-8")
+        assert (cad.model_file(cad.MODELS, "plate.model.json")).is_file()
+        assert (cad.model_file(cad.MODELS, "plate.step")).is_file()
+        assert len((cad.model_file(cad.MODELS, "plate.glb")).read_bytes()) > 1024
+        script = (cad.model_file(cad.MODELS, "plate.step.py")).read_text(encoding="utf-8")
         for key in ("length", "width", "height", "hole_d"):
             assert key in script
-        topo = cad.json.loads((cad.MODELS / "plate.topology.json").read_text(encoding="utf-8"))
+        topo = cad.json.loads((cad.model_file(cad.MODELS, "plate.topology.json")).read_text(encoding="utf-8"))
         assert topo["faces"] and topo["edges"] and topo["edges"][0]["points"]
         assert topo["vertices"] and len(topo["vertices"][0]["point"])==3
         assert topo["facts"]["volume_mm3"] > 0
@@ -141,13 +143,13 @@ def check_commands(holed):
         assert cad.cmd_model("get", "plate")["canUndo"] is True
 
         # failed edit keeps the previous model and history untouched
-        before = (cad.MODELS / "plate.model.json").read_text(encoding="utf-8")
+        before = (cad.model_file(cad.MODELS, "plate.model.json")).read_text(encoding="utf-8")
         try:
             cad.cmd_model("add", "plate", {"feature": {"type": "chamfer", "params": {"distance": 100, "edges": [0]}}})
             raise AssertionError("oversized chamfer should fail")
         except ValueError as exc:
             assert "倒角" in str(exc)
-        assert (cad.MODELS / "plate.model.json").read_text(encoding="utf-8") == before
+        assert (cad.model_file(cad.MODELS, "plate.model.json")).read_text(encoding="utf-8") == before
         assert cad.cmd_model("get", "plate")["canUndo"] is True
 
         # invalid hole params keep the model
@@ -156,7 +158,7 @@ def check_commands(holed):
             raise AssertionError("zero diameter hole should fail")
         except ValueError:
             pass
-        assert (cad.MODELS / "plate.model.json").read_text(encoding="utf-8") == before
+        assert (cad.model_file(cad.MODELS, "plate.model.json")).read_text(encoding="utf-8") == before
 
         undone = cad.cmd_model("undo", "plate")
         assert undone["ok"] and len(undone["features"]) == 3 and undone["canRedo"] is True
@@ -174,7 +176,7 @@ def check_commands(holed):
         assert removed["ok"] and len(removed["features"]) == 3
 
         # legacy script-only model: first feature edit wraps the source as a base feature
-        (cad.MODELS / "legacy.step.py").write_text(
+        (cad.model_file(cad.MODELS, "legacy.step.py")).write_text(
             'from build123d import *\nPARAMS = {"length": 40.0, "width": 30.0, "height": 10.0}\n\n'
             'def gen_step():\n    return Box(PARAMS["length"], PARAMS["width"], PARAMS["height"])\n',
             encoding="utf-8",
@@ -194,12 +196,12 @@ def check_commands(holed):
 
         export_step(Box(20, 20, 5), str(cad.MODELS / "raw.step"))
         cad.cmd_import_step("raw", cad.MODELS / "raw.step")
-        export_step(Box(12,10,8),str(cad.MODELS/"source.step"))
+        export_step(Box(12,10,8),str(cad.model_file(cad.MODELS, "source.step")))
         for _ in range(2):
             cad.cmd_model("add","source",{"feature":{"type":"move","params":{"x":3}}})
         from build123d import import_step
         def center_x():
-            return import_step(str(cad.MODELS/"source.step")).bounding_box().center().X
+            return import_step(str(cad.model_file(cad.MODELS, "source.step"))).bounding_box().center().X
         assert abs(center_x()-6)<0.001
         cad.cmd_model("undo","source")
         assert abs(center_x()-3)<0.001

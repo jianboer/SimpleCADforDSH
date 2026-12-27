@@ -1,6 +1,6 @@
 ﻿import test from 'node:test'
 import assert from 'node:assert/strict'
-import {appendCadReference,cadReferenceSource} from '../client/reference-input.ts'
+import {appendCadReference,cadReferenceSource} from '../client/api/reference-input.ts'
 
 test('append CAD chips through scoped DSH input events, without replacing the draft',async()=>{
   const calls=[]

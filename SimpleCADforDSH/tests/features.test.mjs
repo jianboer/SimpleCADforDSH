@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { FEATURE_LABELS, defaultFeatureParams, formParams, buildFeatureParams, featureSummary, normalizeEdges } from '../viewer/features.js'
+import { FEATURE_LABELS, defaultFeatureParams, formParams, buildFeatureParams, featureSummary, normalizeEdges } from '../client/viewport/features.js'
 
 test('feature form params round-trip for hole, sketch and fillet', () => {
   const through = formParams('hole', { diameter: 10, depth: 'through', x: 0, y: 0 })

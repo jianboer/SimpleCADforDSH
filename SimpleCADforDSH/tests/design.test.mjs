@@ -1,6 +1,6 @@
 ﻿import test from 'node:test'
 import assert from 'node:assert/strict'
-import { designJob } from '../host/design.js'
+import { designJob } from '../server/services/design.js'
 const part = {name:'plate', profile:'rectangle', length:80, width:50, height:5, hole:12}
 test('design commands produce editable feature models', () => {
   const job = designJob(part)

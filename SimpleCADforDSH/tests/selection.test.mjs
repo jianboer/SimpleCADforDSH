@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { pointToSegmentDistance, nearestEdge } from '../viewer/selection.js'
+import { pointToSegmentDistance, nearestEdge } from '../client/viewport/selection.js'
 
 test('nearest edge picks the closest projected polyline', () => {
   const edges = [

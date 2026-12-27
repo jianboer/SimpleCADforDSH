@@ -1,11 +1,11 @@
-import {modelFile} from '../host/model-paths.js'
+import {modelFile} from '../server/services/model-paths.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {mkdtempSync,mkdirSync,writeFileSync,existsSync,rmSync,unlinkSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
-import {createReference,resolveReference,referenceRevision} from '../host/references.js'
-import {updateReferenceSelection,vertexReference} from '../viewer/reference-selection.js'
+import {createReference,resolveReference,referenceRevision} from '../server/agent/references.js'
+import {updateReferenceSelection,vertexReference} from '../client/viewport/reference-selection.js'
 
 function fixture(t){
   const root=mkdtempSync(join(tmpdir(),'cad-ref-'))

@@ -37,6 +37,15 @@ Set `SIMPLECADFORDSH_PYTHON` in `.env.local` to that Python interpreter. `DSH_CL
 
 `npm test` runs the TypeScript check and Node tests.
 
+## Architecture
+
+```mermaid
+flowchart LR
+    UI(CAD Workbench) --> HTTP[HTTP Routes] --> App(Application Services)
+    Agent(DSH Agent) --> Tools[Agent Tools] --> App
+    App --> Worker[Python Worker] --> OCC(Open CASCADE)
+```
+
 ## TODO
 
 - [x] Text-to-CAD with editable parameters

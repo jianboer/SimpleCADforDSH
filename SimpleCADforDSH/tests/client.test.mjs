@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { parseResult, groupAssets, clampWidth } from '../client/model.ts'
+import { parseResult, groupAssets, clampWidth } from '../client/workbench/model.ts'
 
 test('only successful geometry calls auto-open the named part', () => {
   const block = {kind:'result',content:[{type:'text',text:'{"name":"plate","ok":true}'}]}

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { alignPoint } from '../client/alignment.ts'
+import { alignPoint } from '../client/sketch/alignment.ts'
 
 test('automatic alignment projects onto the closest signed axis',()=>{
   const start=[20,30]
@@ -14,21 +14,21 @@ test('Shift forces orthogonal; Alt takes precedence; large deviations stay free'
   assert.deepEqual(alignPoint([0,0],[100,2],true,true).point,[100,2])
   assert.equal(alignPoint([0,0],[180,12],false,false,5).axis,null)
 })
-import { snapPoint } from '../client/alignment.ts'
+import { snapPoint } from '../client/sketch/alignment.ts'
 test('snap to geometry, respect orthogonal lock and Alt',()=>{
   const refs=[[20,1],[30,0]]
   assert.deepEqual(snapPoint([0,0],[21,1],false,false,5,refs),[20,1])
   assert.deepEqual(snapPoint([0,0],[21,1],true,false,5,refs),[21,0])
   assert.deepEqual(snapPoint([0,0],[21,1],false,true,5,refs),[21,1])
 })
-import { polygonError } from '../client/polygon.ts'
+import { polygonError } from '../client/sketch/polygon.ts'
 test('closed concave outlines and invalid profiles',()=>{
   assert.equal(polygonError([[0,0],[4,0],[4,1],[1,1],[1,4],[0,4],[0,0]]),'')
   assert.ok(polygonError([[0,0],[4,0],[0,4]]))
   assert.ok(polygonError([[0,0],[4,4],[0,4],[4,0],[0,0]]))
   assert.ok(polygonError([[0,0],[2,0],[4,0],[0,0]]))
 })
-import { constrain, solve, withoutItem } from '../client/constraints.ts'
+import { constrain, solve, withoutItem } from '../client/sketch/constraints.ts'
 test('dependent sketch geometry follows edits, rejects cycles and cleans references',()=>{
   const line=(x,y)=>({tool:'line',points:[[0,0],[x,y]]})
   let items=constrain([line(8,0),line(0,5)],1,0,'perpendicular')
@@ -46,7 +46,7 @@ test('starting points snap to reference extensions while Alt disables them',()=>
   assert.deepEqual(snapPoint(undefined,[22,60],false,false,3,[[20,10]]),[20,60])
   assert.deepEqual(snapPoint(undefined,[22,60],false,true,3,[[20,10]]),[22,60])
 })
-import { cornerPath, rectanglePoints, regularPolygon, arcPath } from '../client/sketch-geometry.ts'
+import { cornerPath, rectanglePoints, regularPolygon, arcPath } from '../client/sketch/sketch-geometry.ts'
 test('sketch fillets retain exact arcs, chamfers are straight and oversized corners fail',()=>{
   const p=rectanglePoints([[0,0],[80,50]])
   assert.match(cornerPath(p,{mode:'fillet',size:2}),/A2,2/)

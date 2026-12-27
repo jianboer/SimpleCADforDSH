@@ -4,7 +4,7 @@ import childProcess from 'node:child_process'
 import {syncBuiltinESMExports} from 'node:module'
 import {EventEmitter} from 'node:events'
 import {PassThrough} from 'node:stream'
-import {apply} from '../host/index.js'
+import {apply} from '../server/index.js'
 
 test('all CAD tools declare the DSH output contract at plugin registration',t=>{
   const previous=process.env.SIMPLECADFORDSH_PYTHON

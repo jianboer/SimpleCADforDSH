@@ -20,7 +20,7 @@ __pycache__/
 # runtime model outputs (keep the folder, ignore contents)
 /SimpleCADforDSH/models/*
 !/SimpleCADforDSH/models/.gitkeep
-/SimpleCADforDSH/host/client.js
+/SimpleCADforDSH/server/client.js
 
 # os / editor
 .DS_Store

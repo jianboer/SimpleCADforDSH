@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { CAD_LOOK, isDefaultGlbMaterial } from '../viewer/appearance.js'
+import { CAD_LOOK, isDefaultGlbMaterial } from '../client/viewport/appearance.js'
 
 const material = (changes = {}) => ({
   isMeshStandardMaterial: true, name: '', map: null,

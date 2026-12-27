@@ -37,6 +37,15 @@ npm start
 
 `npm test` 运行 TypeScript 检查和 Node 测试。
 
+## 架构
+
+```mermaid
+flowchart LR
+    UI(CAD 工作台) --> HTTP[HTTP 路由] --> App(应用服务)
+    Agent(DSH Agent) --> Tools[Agent 工具] --> App
+    App --> Worker[Python Worker] --> OCC(Open CASCADE)
+```
+
 ## TODO
 
 - [x] 文本生成参数化模型与可编辑参数

@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs'
 const css = readFileSync(new URL('./client/shell.css', import.meta.url), 'utf8')
 await build({
   entryPoints: ['SimpleCADforDSH/client/main.tsx'],
-  outfile: 'SimpleCADforDSH/host/client.js',
+  outfile: 'SimpleCADforDSH/server/client.js',
   bundle: true, format: 'cjs', external: ['react'], target: 'es2022',
   define: { CAD_CSS: JSON.stringify(css) },
   banner: { js: "window.__ModuleLoader__.load({ id: 'simplecadfordsh', factory: (require) => { const module = { exports: {} };" },

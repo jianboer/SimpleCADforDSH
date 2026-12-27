@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {isAbsolute} from 'node:path'
-import {imageToCadTool} from '../host/image-to-cad.js'
+import {imageToCadTool} from '../server/agent/image-to-cad.js'
 
 test('image-to-CAD forwards one warm-worker iteration and exposes visual review paths',async()=>{
   let job

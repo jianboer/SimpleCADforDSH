@@ -24,7 +24,7 @@ if (check.status !== 0) throw new Error('Set SIMPLECADFORDSH_PYTHON in .env.loca
 
 const modules = resolve(env.DSH_HOME, 'profiles/node_modules')
 mkdirSync(modules, { recursive: true })
-ensurePluginLink(resolve(modules, 'simplecadfordsh'), resolve('SimpleCADforDSH/host'))
+ensurePluginLink(resolve(modules, 'simplecadfordsh'), resolve('SimpleCADforDSH/server'))
 
 const patch = resolve(env.DSH_HOME, 'simplecad.patch.json')
 writeFileSync(patch, JSON.stringify([

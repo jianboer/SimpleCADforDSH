@@ -1,0 +1,33 @@
+{
+  "document": [
+    ".step",
+    ".glb",
+    ".stl",
+    ".step.py",
+    ".model.json",
+    ".history.json",
+    ".topology.json",
+    ".qa.json",
+    ".ir.json",
+    ".brief.json",
+    ".advice.json",
+    ".similarity.json",
+    ".sketch.json",
+    ".view_iso.png",
+    ".view_front.png",
+    ".view_right.png",
+    ".view_top.png"
+  ],
+  "exchange": [
+    ".stp"
+  ],
+  "references": [
+    ".ref.png",
+    ".ref.jpg",
+    ".ref.jpeg",
+    ".ref.webp"
+  ],
+  "metadata": [
+    ".catalog.json"
+  ]
+}

@@ -5,7 +5,7 @@ description: Generate and check STEP parts in SimpleCADforDSH via simplecadfords
 
 # SimpleCADforDSH text-to-cad
 
-Host is DeepSeek Harness. CAD runtime is SimpleCADforDSH-owned (`SimpleCADforDSH/runtime/cad_cli.py`). Do not edit or import `text-to-cad/`, `Multi-Agent-CAD/`, `cad-viewer/`, or `deepseek-harness/`.
+Host is DeepSeek Harness. CAD runtime is SimpleCADforDSH-owned (`SimpleCADforDSH/kernel/cad_cli.py`). Do not edit or import `text-to-cad/`, `Multi-Agent-CAD/`, `cad-viewer/`, or `deepseek-harness/`.
 
 ## Geometry quoted from the CAD workspace
 
