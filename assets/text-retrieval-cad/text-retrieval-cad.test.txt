@@ -1,0 +1,3 @@
+I need a replacement bearing with a measured outer diameter of 22 mm and thickness of 7 mm. The bore is unknown. Use text-retrieval-cad to find the three closest existing parts in the local library.
+
+Combine the keyword “bearing” with an overall bounding box of 7 × 22 × 22 mm, allowing for different axis orientations. Report names, actual bounding boxes, ranking scores and links. Compare the top two and identify what still needs checking before installation. Do not create or modify models.

@@ -25,6 +25,10 @@ test('all CAD tools declare the DSH output contract at plugin registration',t=>{
   assert.match(skills.get('image-to-cad')?.content||'',/simplecadfordsh_img2cad/)
   assert.match(skills.get('text-to-cad')?.content||'',/SimpleCADforDSH/)
   const reference=registered.get('simplecadfordsh_resolve_reference')
+  for (const name of ['text-retrieval-cad','img-retrieval-cad']) {
+    assert.match(skills.get(name)?.content || '', /simplecadfordsh_retrieve/)
+  }
+  assert.ok(registered.has('simplecadfordsh_retrieve'))
   assert.ok(reference)
   assert.ok(reference.output.schema.properties.entities)
   assert.deepEqual(reference.output.render({}, {ok:true}),[{type:'text',text:JSON.stringify({ok:true},null,2)}])

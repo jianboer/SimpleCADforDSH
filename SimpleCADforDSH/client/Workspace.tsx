@@ -8,6 +8,7 @@ import { clampWidth } from './model.ts'
 import { base, request, list, download, remove, removeModel, upload } from './api.ts'
 import { event, toggleEvent } from './events.ts'
 const widthKey = 'simplecadfordsh:pane-width'
+
 export function Workspace() {
   const theme = useTheme()
   const [visible,show] = React.useState(false)
@@ -38,6 +39,35 @@ export function Workspace() {
   const [available,resize] = React.useState(window.innerWidth)
   const input = React.useRef<HTMLInputElement>(null)
   const iframeRef = React.useRef<HTMLIFrameElement>(null)
+  const [menu,setMenu] = React.useState<{id:string,x:number,y:number}|null>(null)
+  const menuRef = React.useRef<HTMLDivElement>(null)
+  React.useLayoutEffect(()=>{
+    const el=menuRef.current
+    if(!menu || !el) return
+    el.showPopover()
+    el.style.left=Math.max(4,Math.min(menu.x,window.innerWidth-el.offsetWidth-4))+'px'
+    el.style.top=Math.max(4,Math.min(menu.y,window.innerHeight-el.offsetHeight-4))+'px'
+    el.querySelector('button')?.focus({preventScroll:true})
+    const close=()=>setMenu(null)
+    const outside=(e:Event)=>{if(!e.composedPath().includes(el)) close()}
+    const escape=(e:KeyboardEvent)=>{if(e.key==='Escape') close()}
+    const docs=[document,iframeRef.current?.contentDocument]
+    for(const doc of docs){
+      doc?.addEventListener('pointerdown',outside,true)
+      doc?.addEventListener('keydown',escape,true)
+    }
+    window.addEventListener('resize',close)
+    window.addEventListener('blur',close)
+    return ()=>{
+      for(const doc of docs){
+        doc?.removeEventListener('pointerdown',outside,true)
+        doc?.removeEventListener('keydown',escape,true)
+      }
+      window.removeEventListener('resize',close)
+      window.removeEventListener('blur',close)
+    }
+  },[menu])
+  React.useEffect(()=>setMenu(null),[visible,library,revision,filter])
   const pane = React.useRef<HTMLElement>(null)
   const drag = React.useRef(0)
   const [sidebar,setSidebar] = React.useState(0)
@@ -152,11 +182,17 @@ export function Workspace() {
       feature={cadState} onFeature={sendFeature} onUndo={()=>sendHistory('undo')} onRedo={()=>sendHistory('redo')}/>
     <div className="sc-content">
       {history && <Activity name={cadState.name||part||undefined} select={name=>{select(name);refresh()}}/>}
-      {library && <nav aria-label="零件库">
+      {library && <nav aria-label="零件库" onScroll={e=>{if(e.target===e.currentTarget)setMenu(null)}}>
         <input placeholder="查找零件" value={filter} onChange={e=>search(e.target.value)}/>
         {!rows.length && <p>导入文件，或在对话中描述要创建的零件。</p>}
-        {rows.filter(r=>(r.id+' '+(r.displayName||'')+' '+(r.category||'')).toLowerCase().includes(filter.toLowerCase())).map(row=>
-          <section className="sc-part-row" key={row.id} data-current={row.name===part}>
+        {rows.filter(r=>r.id.toLowerCase().includes(filter.toLowerCase())).map(row=>
+          <section className="sc-part-row" key={row.id} data-current={row.name===part}
+            onContextMenu={e=>{
+              e.preventDefault()
+              e.stopPropagation()
+              const rect=e.currentTarget.getBoundingClientRect()
+              setMenu({id:row.id,x:e.clientX||rect.left,y:e.clientY||rect.bottom})
+            }}>
             <button title={row.id} onClick={()=>{
               if(row.files.every(file=>file.name.endsWith('.sketch.json'))){
                 window.dispatchEvent(new CustomEvent('simplecad:open-sketch',{detail:row.name}))
@@ -164,22 +200,23 @@ export function Workspace() {
                 return
               }
               select(row.name);refresh();if(actual<760)toggle(false)
-            }}>{row.displayName||row.name}</button>
-            {row.category&&<small className="sc-part-category">{row.category}</small>}
-            <div className="sc-files">
+            }}>{row.name}</button>
+            {menu?.id===row.id && <div ref={menuRef} className="sc-part-menu" popover="manual"
+              onContextMenu={e=>{e.preventDefault();e.stopPropagation()}} onClick={()=>setMenu(null)}>
+              <button onClick={e=>e.currentTarget.parentElement?.previousElementSibling instanceof HTMLButtonElement && e.currentTarget.parentElement.previousElementSibling.click()}>打开</button>
               {row.files.some(file=>file.name.endsWith('.sketch.json'))&&<button onClick={()=>{
                 window.dispatchEvent(new CustomEvent('simplecad:open-sketch',{detail:row.name}));toggle(false)
               }}>编辑草图</button>}
-              {row.files.map(file=><a key={file.path} href={download(file)} download title={file.path}>{file.name.split('.').pop()?.toUpperCase()} ↓</a>)}
-              <button className="sc-part-delete" disabled={busy} aria-label={'删除零件 '+(row.displayName||row.name)} onClick={()=>{
-                if(confirm('删除零件「'+(row.displayName||row.name)+'」及其相关文件？此操作无法撤销。'))
+              {row.files.map(file=><a key={file.path} href={download(file)} download title={file.path}>下载 {file.name.endsWith('.sketch.json')?'草图 JSON':file.name.split('.').pop()?.toUpperCase()}</a>)}
+              <button className="sc-part-delete" disabled={busy} aria-label={'删除零件 '+(row.name)} onClick={()=>{
+                if(confirm('删除零件「'+(row.name)+'」及其相关文件？此操作无法撤销。'))
                   task(async()=>{
                     if(row.folder==='models/'||row.folder==='models/'+row.name+'/')await removeModel(row.name)
                     else await Promise.all(row.files.map(file=>remove(file)))
                     if(part===row.name)select('')
                   })
               }}>删除</button>
-            </div>
+            </div>}
           </section>)}
       </nav>}
       <iframe ref={iframeRef} title="CAD 三维视图" key={revision} src={base+'/view?panel=1&embed=1&name='+encodeURIComponent(part??'')+(part===null?'&blank=1':'')+'&theme='+theme}/>

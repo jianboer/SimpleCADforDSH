@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync } from 'node:fs'
 import { extname, join, normalize, sep } from 'node:path'
 
 export function safeJoin(root, rel) {
@@ -120,10 +120,7 @@ export function buildWorkspace3dTree(root) {
       }
       cur = node
     }
-    let metadata={}
-    try{metadata=JSON.parse(readFileSync(join(root,dirPart,item.stem+'.catalog.json'),'utf8'))}catch{}
-    cur.children.push({ kind: 'file', name: item.name, path: item.rel, rel: item.rel, abs: item.abs, stem: item.stem, ext: item.ext, preview: true,
-      ...(metadata.original_name?{displayName:metadata.original_name.replace(/\.(step|stp)$/i,''),category:metadata.category_zh}: {}) })
+    cur.children.push({ kind: 'file', name: item.name, path: item.rel, rel: item.rel, abs: item.abs, stem: item.stem, ext: item.ext, preview: true })
   }
   const sortNodes = (nodes) => {
     nodes.sort((a, b) => {

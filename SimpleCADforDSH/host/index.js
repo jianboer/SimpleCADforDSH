@@ -100,7 +100,7 @@ function viewerUrl(name) {
 
 export function apply(ctx) {
   // Plugin-owned skills must not depend on workspace filesystem discovery.
-  for(const name of ['text-to-cad','image-to-cad']){
+  for(const name of ['text-to-cad','image-to-cad','text-retrieval-cad','img-retrieval-cad']){
     const directory=join(PROJECT_ROOT,'skills',name)
     const path=join(directory,'SKILL.md')
     const raw=readFileSync(path,'utf8').replace(/^\uFEFF/,'')
@@ -114,6 +114,19 @@ export function apply(ctx) {
   const worker = createCadWorker({ pythonBin: pythonBin(), cli: CLI, cwd: PROJECT_ROOT })
   const workerJob = worker.job
   const register = tool => ctx.tools.register(activity.track(tool))
+  ctx.tools.register({
+    name: 'simplecadfordsh_retrieve',
+    description: 'Search existing local CAD parts without generating or modifying them. Use text-retrieval-cad for keywords or dimensions, img-retrieval-cad for image similarity. Supply at least one search criterion.',
+    parameters: {type:'object', additionalProperties:false, properties:{
+      query:{type:'string', description:'Space-separated part numbers, Chinese or English categories and feature keywords.'},
+      images:{type:'array', items:{type:'string'}, minItems:1, maxItems:4, description:'Absolute local image paths, one view of the same part per file.'},
+      size_mm:{...sizeSchema, description:'Overall box in mm, arbitrary axis order. Ranks by proximity.'},
+      limit:{type:'integer', minimum:1, maximum:10},
+    }},
+    output:outputSchema(['ok'], {matches:{type:'array',items:{type:'object',additionalProperties:true}}}),
+    timeoutMs:180000,
+    execute: (args, exec) => workerJob({cmd:'retrieve', criteria:args}, {signal:exec?.signal}),
+  })
   register({...imageToCadTool(PROJECT_ROOT,workerJob),output:outputSchema(['ok','name'],{
     name:{type:'string'},facts:factsSchema,qa:qaSchema,
     review_images:{type:'array',items:{type:'object',properties:{path:{type:'string'}}}},

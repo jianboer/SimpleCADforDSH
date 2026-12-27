@@ -846,6 +846,9 @@ def cmd_worker() -> int:
                 if not source.strip():
                     raise ValueError("empty source")
                 result = fc("cmd_write_gen", name, source, expect, tol)
+            elif cmd == "retrieve":
+                from retrieval import search
+                result = search(**req["criteria"])
             elif cmd == "img2cad":
                 result = fc("cmd_image_to_cad", str(req.get("name", "")),
                             str(req.get("source", "")), req.get("expect_size"),

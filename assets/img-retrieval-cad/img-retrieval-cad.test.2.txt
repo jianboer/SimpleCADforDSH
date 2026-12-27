@@ -1,0 +1,5 @@
+These are top and front views of the same part. Pass both images in one search. Use img-retrieval-cad to find the three closest existing models in the local library.
+
+Input under assets/img-retrieval-cad/ — img-retrieval-cad.test.2.png + img-retrieval-cad.test.2.front.png. Use absolute local image paths. Search by image only, without keyword or dimension filters. If the images are inaccessible, say so and stop.
+
+Report candidate names, overall scores, best matching view and silhouette IoU for each input, model dimensions and links. Compare the two highest scores. Do not infer physical scale from silhouettes or create or modify models.
